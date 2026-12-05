@@ -1,0 +1,16 @@
+# deploy/publish.sh 生成的站点仓库 (各自是独立的 git 仓库)
+deploy/*/
+
+# 原片 (体积大, 不进仓库)
+raw/video/
+
+# 可由台词表和原片重新生成的
+/dist/
+/frames/
+
+# 核对时的临时拼图
+raw/ocr/_sheets/
+
+# 系统与编辑器
+.DS_Store
+.idea/
