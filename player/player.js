@@ -23,7 +23,9 @@ function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 // 每句停留时间按字数算
 function dwell(line) {
   const ms = 600 + line[LANG].length * 90;
-  return (line.layer === '字卡' ? Math.max(ms, 4000) : ms) / speed;
+  if (line.layer === '字卡') return Math.max(ms, 4000) / speed;
+  if (line.layer === '画面') return 2000 / speed;            // 没有台词的画面, 停两秒
+  return ms / speed;
 }
 
 function show() {
@@ -104,7 +106,7 @@ window.addEventListener('hashchange', () => { const n = parseInt(location.hash.s
 
 document.addEventListener('visibilitychange', () => { schedule(); keepAwake(); });
 
-fetch('data/' + EP + '.json')
+fetch('data/' + EP + '.json?v=' + (window.BUILD || ''))   // 指纹由导出脚本写进 index.html
   .then(r => r.json())
   .then(d => {
     lines = d.lines;

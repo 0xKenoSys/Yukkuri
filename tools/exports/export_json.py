@@ -13,10 +13,12 @@ JSON 的形状:
 空着的 en / layer / who 不写进去. 图片按文件名取, 播放器到 img/ 下找.
 "层"填"字卡"的行是黑底白字的字卡(同人声明、署名), 不配图, 中文里用 ｜ 换行.
 dist/img 里没有任何一集用到的图片会被删掉.
-"中文"为空的行跳过(在表里把一句的中文清空, 就等于删掉这一句).
+"层"填"画面"的行没有台词, 只放一张图停一下(原片里没有字幕的动作画面).
+其余"中文"为空的行跳过(在表里把一句的中文清空, 就等于删掉这一句).
 """
 import csv
 import glob
+import hashlib
 import json
 import os
 import re
@@ -43,7 +45,8 @@ def export(table):
     with open(table, encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f):
             zh = (row.get("中文") or "").strip()
-            if not zh:
+            still = (row.get("层") or "").strip() == "画面"      # 没有台词、只放一张图的行
+            if not zh and not still:
                 continue
             line = {k: (row.get(col) or "").strip() for k, col in KEYS}
             card = line["layer"] == "字卡"
@@ -81,13 +84,29 @@ def export(table):
 
 
 def sync_player():
-    """player/ 下非空的文件抄到 dist/"""
+    """player/ 下非空的文件抄到 dist/.
+    index.html 里给 player.js / style.css 的地址挂上内容指纹 (?v=xxxx), 并把指纹交给播放器去取台词:
+    内容一变地址就变, 浏览器不会再拿旧文件配新数据."""
     src_dir, dst_dir = os.path.join(ROOT, "player"), os.path.join(ROOT, "dist")
     names = [n for n in sorted(os.listdir(src_dir))
              if not n.startswith(".") and os.path.getsize(os.path.join(src_dir, n)) > 0]
+    h = hashlib.sha1()
+    for path in [os.path.join(src_dir, n) for n in names] + sorted(glob.glob(os.path.join(dst_dir, "data", "*.json"))):
+        with open(path, "rb") as f:
+            h.update(f.read())
+    build = h.hexdigest()[:8]
     for n in names:
-        shutil.copyfile(os.path.join(src_dir, n), os.path.join(dst_dir, n))
-    print("player -> dist:", ", ".join(names))
+        if n == "index.html":
+            with open(os.path.join(src_dir, n), encoding="utf-8") as f:
+                html = f.read()
+            html = html.replace('href="style.css"', f'href="style.css?v={build}"')
+            html = html.replace('<script src="player.js"></script>',
+                                f'<script>window.BUILD="{build}"</script>\n<script src="player.js?v={build}"></script>')
+            with open(os.path.join(dst_dir, n), "w", encoding="utf-8") as f:
+                f.write(html)
+        else:
+            shutil.copyfile(os.path.join(src_dir, n), os.path.join(dst_dir, n))
+    print("player -> dist:", ", ".join(names), f"(版本 {build})")
 
 
 def prune_images():
