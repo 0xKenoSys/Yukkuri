@@ -1,24 +1,31 @@
 #!/usr/bin/env python3
 """截图
 
-三种用法:
+四种用法:
     python3 tools/frames/grab_frames.py p04-1 75-131,137-217
         按 OCR 表截: 第 4 话 P1, 表里这几段序号. 文件名写回 OCR 表的"图片"列.
     python3 tools/frames/grab_frames.py p03 --at 00:09:11 --name p03_0166a
         不按表, 只在这个时间点截一张. 给原片里没有字幕的画面用 (OCR 认不到字, 表里就没有这一行).
     python3 tools/frames/grab_frames.py --fill 2
         第 2 集的台词表里用到、frames/ 里却没有的图, 照表补截回来.
+    python3 tools/frames/grab_frames.py --check 2
+        第 2 集用到的图, 照表里记的出处重截一遍 (不存盘), 和 frames/ 里现有的比. 手工补过行之后跑一遍.
 
 按 OCR 表截: 每句取字幕显示区间的中点截一帧; 与上一张相比, 字幕带以上的画面没变, 就共用上一张.
 图片存到 frames/<话>/<话>_<序号>.webp (序号 = 用到这张图的第一句).
 
 --at: 截出来之后, 在台词表里插一行, "图片"填这个文件名, "原话"填这一话, "起""止"填这个画面在原片里的
 起止时间 (没有台词的画面, "类型"填"画面"). 文件名的惯例: 前一句的图片名后面加一个字母, 如 p03_0166a.
+只取一个时间点的一帧 (动作当中的一瞬) 时, "起""止"都填 --at 用的那个时间.
 
 --fill: frames/ 不进版本控制, 丢了或者换了电脑, 靠它从台词表重建. 每张图回到它的出处去截:
     文件名里的序号在 OCR 表里查得到 (p04-1_0075)   -> 那一句的中点, 和当初按表截的是同一帧
     查不到 (手工补的, 如 p04-1_0122a)              -> 台词表里第一个用它的那一行的"原话"和"起""止"的中点
 所以手工补的行, "原话""起""止"三格不能空, 它们就是这张图的出处.
+
+--check: 出处记得对不对, 靠它验. 取帧是把时间折成"第几帧"再去取的, 四舍五入; "起""止"的正中要是恰好落在
+两帧交界上, 取到前一帧还是后一帧就说不准, 画面在动的地方两帧不是一张图. 对不上的它会列出来, 连同偏了几帧:
+把那一行的"起""止"改到对得上为止 (单帧的, 两格都填那一帧的时间).
 """
 import argparse
 import os
@@ -163,13 +170,82 @@ def fill(ep, quality):
     print(f"{ep}: 已有 {have} 张, 补截 {made} 张")
 
 
+NEAR = 3          # --check: 现有的图和重截出来的不一样时, 往前往后各看这么几帧, 找有没有更像的
+CLEARLY = 0.3     # 别的帧比表里记的那一帧更像, 像出这么多 (平均每个像素的差) 才算数
+
+
+def distance(have, frame, quality):
+    """现成的图和原片里的一帧差多少 (平均每个像素); 比不了返回 None.
+    have: frames/ 里的图, 存的时候压过一遍 webp. frame: 刚从原片取出来的一帧, 先照同样的压法压一遍再比:
+    同一帧、同一台机器上是 0. 换一个版本的 opencv, 压出来的不完全一样, 同一帧也会差出一两点,
+    所以认"是不是同一帧"不看这个数本身, 看前后几帧里有没有明显更像的 (见 clearly_better)."""
+    if have is None or frame is None or have.shape != frame.shape:
+        return None
+    _, data = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, quality])
+    again = cv2.imdecode(data, cv2.IMREAD_COLOR)
+    return float(np.abs(have.astype(np.int16) - again.astype(np.int16)).mean())
+
+
+def clearly_better(here, others):
+    """here: 现有的图和表里记的那一帧差多少. others: {往后偏几帧 (负数是往前): 差多少}.
+    有哪一帧明显更像, 返回它偏了几帧; 没有 (包括画面没动、几帧都一样的情形) 返回 0."""
+    if not others:
+        return 0
+    k = min(others, key=others.get)
+    return k if others[k] < here - CLEARLY else 0
+
+
+def check(ep, quality):
+    """--check: 照 --fill 的规矩把这一集用到的每张图重截一遍 (不存盘), 和 frames/ 里现有的比.
+    对不上, 就是表里记的出处和这张图不是同一帧: 哪天 frames/ 丢了, --fill 补回来的会是另一帧.
+    返回对不上的清单 (每条一句话)."""
+    caps = {}
+    same, wrong = 0, []
+    for name, source in sources(ep).items():
+        if source is None or not common.FRAME.fullmatch(name):
+            wrong.append(f"{name}: 文件名不合规矩, 或者表里这一行的 原话 / 起 / 止 没填全")
+            continue
+        file = common.frame_path(name)
+        if not os.path.exists(file):
+            wrong.append(f"{name}: frames/ 里没有这张图 (用 --fill 补)")
+            continue
+        part, seconds = source
+        if part not in caps:
+            caps[part] = open_video(part)
+        cap, have = caps[part], cv2.imread(file)
+        frame = read_frame(cap, seconds)
+        at = int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1          # 刚才取到的是原片的第几帧
+        here = distance(have, frame, quality)
+        if here is None:
+            wrong.append(f"{name}: 读不到帧, 或者图的尺寸和原片不一样 ({part} {common.fmt_ts(seconds)})")
+            continue
+        others = {}
+        if here > 0:                                             # 不是一模一样: 看看前后几帧
+            for k in [k for k in range(-NEAR, NEAR + 1) if k and at + k >= 0]:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, at + k)
+                ok, near = cap.read()
+                if ok and distance(have, near, quality) is not None:
+                    others[k] = distance(have, near, quality)
+        k = clearly_better(here, others)
+        if k:
+            wrong.append(f"{name}: 表里记的出处是 {part} {common.fmt_ts(seconds)}, 现有的图却是它"
+                         f"{'后' if k > 0 else '前'}面第 {abs(k)} 帧")
+        else:
+            same += 1
+    print(f"{ep}: {same} 张对得上, {len(wrong)} 张对不上")
+    for line in wrong:
+        print("  !", line)
+    return wrong
+
+
 def main():
-    p = argparse.ArgumentParser(description="截图. 三种用法见文件开头.")
+    p = argparse.ArgumentParser(description="截图. 四种用法见文件开头.")
     p.add_argument("part", nargs="?", help="哪一话, 如 p04-1")
     p.add_argument("ranges", nargs="?", help="OCR 表里的序号范围, 如 41-43,54-59,68-237")
     p.add_argument("--at", help="只在这个时间点截一张, 写成 时:分:秒, 如 00:09:11")
     p.add_argument("--name", help="配合 --at: 存成的文件名, 不带扩展名, 如 p03_0166a")
     p.add_argument("--fill", metavar="集", help="按这一集的台词表, 把 frames/ 里缺的图补回来, 如 --fill 2")
+    p.add_argument("--check", metavar="集", help="这一集用到的图, 照表里记的出处重截一遍, 和现有的比, 如 --check 2")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
     p.add_argument("--threshold", type=float, default=4.0, help="平均像素差低于此值视为同一画面")
     p.add_argument("--quality", type=int, default=80)
@@ -178,6 +254,8 @@ def main():
 
     if args.fill:
         fill(common.ep_name(args.fill), args.quality)
+    elif args.check:
+        sys.exit(1 if check(common.ep_name(args.check), args.quality) else 0)
     elif not args.part:
         sys.exit(__doc__)
     elif args.at:

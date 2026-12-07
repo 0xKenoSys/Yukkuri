@@ -65,10 +65,13 @@ function fill() {
 
 // 整帧 (不裁字幕带) 露不露: 这一句是整帧, 而且它的图已经真的显示在台上了, 才露.
 // 图是要花时间取的. 网慢或者跳得快的时候, 句子已经走到整帧这一句, 台上却还是前面某一句的图;
-// 这时候要是照着句子的类型就把裁切放开, 露出来的是那张旧图底下的硬字幕. 所以新图没到之前一律照常裁着.
+// 这时候要是照着句子的类型就把裁切放开, 露出来的是那张旧图底下的硬字幕. 所以新图没到之前不放开.
 function fit() {
   const line = lines[i];
-  screenEl.classList.toggle('full', line.type === 'full' && line.img === onStage);
+  if (line.type !== 'full') screenEl.classList.remove('full');         // 不是整帧的句子: 裁着
+  else if (line.img === onStage) screenEl.classList.add('full');       // 整帧, 图也到了: 放开
+  // 整帧, 图还没到: 台子先保持现在的样子. 上一句是普通台词, 就接着裁着;
+  // 上一句也是整帧 (两块骰子板挨着), 就接着露着, 不缩回去再弹开.
 }
 
 // 一张图取到了、换上台了: 记下是哪一张, 再看要不要放开裁切
@@ -77,8 +80,16 @@ img.addEventListener('load', () => {
   if (lines.length) fit();
 });
 
-// 把第 i 句放上屏幕
+// 把第 i 句放上屏幕. 换了句、暂停了、换了速度档, 都走这里; 四件事各归各的, 要加新花样就加在对应的那一个里
 function show() {
+  showLine();                                                          // 台上的图, 底下的字
+  showStatus();                                                        // 最底下那一排
+  set(keyOf(episodes[cur]), i);                                        // 记下这一集看到第几句
+  preload();                                                           // 后面的图先取回来
+}
+
+// 第 i 句的图和字
+function showLine() {
   const line = lines[i];
   screenEl.classList.toggle('card', line.type === 'card');             // 字卡的样子在 style.css 里
   fit();                                                               // 整帧露不露, 看台上真正显示着的是哪张图
@@ -87,12 +98,18 @@ function show() {
   const repeat = key !== shown && line[LANG] !== '' && text.textContent === line[LANG];
   shown = key;
   clearTimeout(blinkTimer);
-  const put = () => {
-    if (line.img && !img.src.endsWith('img/' + line.img)) img.src = 'img/' + line.img;
-    text.textContent = line[LANG];
-  };
-  if (repeat) { text.textContent = ''; blinkTimer = setTimeout(put, BLINK); }
-  else put();
+  if (repeat) { text.textContent = ''; blinkTimer = setTimeout(putLine, BLINK, line); }
+  else putLine(line);
+}
+
+// 换图换字
+function putLine(line) {
+  if (line.img && !img.src.endsWith('img/' + line.img)) img.src = 'img/' + line.img;
+  text.textContent = line[LANG];
+}
+
+// 最底下那一排: 提示语、句号、第几集、进度条、速度档
+function showStatus() {
   hint.textContent = paused ? '暂停 · 点中间继续' : '';
   count.textContent = (i + 1) + ' / ' + lines.length;
   tocBtn.textContent = '第 ' + (cur + 1) + ' 集';                        // 第几集写在目录钮上
@@ -100,8 +117,6 @@ function show() {
   seek.value = i + 1;
   fill();
   speedBtn.textContent = speed + '×';
-  set(keyOf(episodes[cur]), i);
-  preload();
 }
 
 // 把后面 AHEAD 张不一样的图先取回来, 换图时不闪, 连点右侧时也跟得上.
