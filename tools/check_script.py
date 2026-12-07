@@ -5,7 +5,7 @@
     python3 tools/check_script.py          查全部集
     python3 tools/check_script.py 2        只查第 2 集
 
-查这几样 (字卡、"中文"留空的行不查):
+查这几样 (字卡、整帧、"中文"留空的行不查):
     1. 台词里有空格
     2. 引号、括号不成对; 双引号里面又套了双引号
     3. 用了【】
@@ -93,7 +93,7 @@ def check_table(ep, words):
     result = []
     for row in rows:
         text = (row.get("中文") or "").strip()
-        if not text or row.get("类型") == "字卡":
+        if not text or row.get("类型") in ("字卡", "整帧"):
             continue
         found = check_line(text, words)
         if found:

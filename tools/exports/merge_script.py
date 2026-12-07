@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
 
-COLUMNS = ["集", "序号", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "原话", "原序号", "起", "止", "字色"]
+COLUMNS = ["集", "序号", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "时长", "原话", "原序号", "起", "止", "字色"]
 
 
 def merge(ep_number, specs):
@@ -34,7 +34,7 @@ def merge(ep_number, specs):
                     "集": ep_number, "序号": len(out_rows) + 1, "类型": "",
                     "层": row.get("层", ""), "说话人": row.get("说话人", ""),
                     "中文": row.get("中文", ""), "英文": row.get("英文", ""),
-                    "图片": row.get("图片", ""), "音频": row.get("音频", ""),
+                    "图片": row.get("图片", ""), "音频": row.get("音频", ""), "时长": "",
                     "原话": part, "原序号": number,
                     "起": row.get("起", ""), "止": row.get("止", ""), "字色": row.get("字色", ""),
                 })

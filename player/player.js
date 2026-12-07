@@ -1,15 +1,20 @@
 // 播放器: 换图换字, 自动往下走.
-//   点中间: 暂停 / 继续      点右侧: 下一句      点左侧: 上一句      右下角: 速度档
-//   键盘 (电脑上): 空格 暂停, ← → 跳句
+//   点中间: 暂停 / 继续      点右侧: 下一句      点左侧: 上一句
+//   底下一排, 从左到右: 句号, "第 N 集", 速度档 (点了换档)
+//   进度条: 拖到这一集的任意一句 (拖着只预览字, 松手才跳)      点 "第 N 集": 开目录, 换集
+//   键盘 (电脑上): 空格 暂停, ← → 跳句, Esc 收起目录
 //   地址末尾写 #57 跳到这一集的第 57 句, #ep02 跳到那一集的开头, #ep02-57 两样一起
 //
 // 数据都在 data/ 下, 由 tools/exports/export_json.py 生成:
 //   index.json   {"episodes": ["ep01", "ep02", ...]}         有哪几集; 按这个顺序连着演
 //   epNN.json    {"lines": [{zh, img, type, ...}, ...]}      一集的台词
-// 一句的 type: 没有 = 普通台词;  "card" = 黑底白字的字卡;  "still" = 没有台词、只放图的画面.
+// 一句的 type: 没有 = 普通台词;  "card" = 黑底白字的字卡;  "still" = 没有台词、只放图的画面;
+//              "full" = 也是只放图, 但露出整帧, 连字幕带那一截 (骰子板之类, 字就在图里).
 
 const LANG = 'zh';
 const SPEEDS = [0.75, 1, 1.5, 2];
+const BLINK = 150;                               // 相邻两句的字一模一样时, 换句之间字先灭这么久 (毫秒)
+const AHEAD = 8;                                 // 往后先取几张图. 连点右侧时图跟得上, 靠的就是这个数; 一张约 30 KB
 const BUILD = window.BUILD || '';                // 内容指纹, 导出脚本写在 index.html 里; 挂在地址后面, 防旧缓存
 // 下面三样只记在读者自己的浏览器里
 const KEY_SPEED = 'yukkuri.speed';               // 速度档, 选过就记住
@@ -22,12 +27,18 @@ const hint = document.getElementById('hint');
 const count = document.getElementById('count');
 const speedBtn = document.getElementById('speed');
 const screenEl = document.getElementById('screen');
+const seek = document.getElementById('seek');       // 集内进度条
+const tocBtn = document.getElementById('tocBtn');   // 写着 "第 N 集" 的钮, 点了开目录
+const toc = document.getElementById('toc');         // 目录: 盖住整屏的一层
 
 let episodes = [];       // 集数清单
 let cur = 0;             // 现在是第几集 (从 0 数)
 let lines = [];          // 这一集的台词
 let i = 0;               // 现在是第几句 (从 0 数)
 let paused = false, timer = null, wakeLock = null;
+let shown = '', blinkTimer = null;               // 屏幕上现在是哪一句 (集:句); 字灭掉之后再亮起来的闹钟
+let onStage = '';                                // 台上真正显示着的是哪张图 (文件名); 取到了才算, 见 fit()
+let ahead = new Map();                           // 先取回来备着的图: 文件名 -> Image. 拿在手里, 免得还没用上就被浏览器收走
 let speed = SPEEDS.includes(parseFloat(get(KEY_SPEED))) ? parseFloat(get(KEY_SPEED)) : 1;
 
 function get(k) { try { return localStorage.getItem(k); } catch (err) { return null; } }
@@ -40,31 +51,77 @@ function atEnd() {
 
 // 一句停多久 (毫秒)
 function dwell(line) {
+  if (line.ms) return line.ms / speed;                                 // 表里"时长"一列指定了的, 照它
   const byLength = 600 + line[LANG].length * 90;                       // 按字数算
   if (line.type === 'card') return Math.max(byLength, 4000) / speed;   // 字卡至少 4 秒
-  if (line.type === 'still') return 2000 / speed;                      // 无字画面 2 秒
+  if (line.type === 'still' || line.type === 'full') return 2000 / speed;   // 只放图的 2 秒
   return byLength / speed;
 }
+
+// 进度条走过的那一段画到哪里: 把圆钮的位置 (0 最左, 1 最右) 写进 --f, style.css 照着画
+function fill() {
+  seek.style.setProperty('--f', (seek.value - 1) / Math.max(1, seek.max - 1));
+}
+
+// 整帧 (不裁字幕带) 露不露: 这一句是整帧, 而且它的图已经真的显示在台上了, 才露.
+// 图是要花时间取的. 网慢或者跳得快的时候, 句子已经走到整帧这一句, 台上却还是前面某一句的图;
+// 这时候要是照着句子的类型就把裁切放开, 露出来的是那张旧图底下的硬字幕. 所以新图没到之前一律照常裁着.
+function fit() {
+  const line = lines[i];
+  screenEl.classList.toggle('full', line.type === 'full' && line.img === onStage);
+}
+
+// 一张图取到了、换上台了: 记下是哪一张, 再看要不要放开裁切
+img.addEventListener('load', () => {
+  onStage = decodeURIComponent(img.currentSrc.split('/').pop());
+  if (lines.length) fit();
+});
 
 // 把第 i 句放上屏幕
 function show() {
   const line = lines[i];
   screenEl.classList.toggle('card', line.type === 'card');             // 字卡的样子在 style.css 里
-  if (line.img && !img.src.endsWith('img/' + line.img)) img.src = 'img/' + line.img;
-  text.textContent = line[LANG];
+  fit();                                                               // 整帧露不露, 看台上真正显示着的是哪张图
+  // 换了一句, 字却和屏幕上的一模一样 (几个人先后说同一句话): 字先灭一瞬, 再连图带字一起亮, 看得出是新的一句
+  const key = cur + ':' + i;
+  const repeat = key !== shown && line[LANG] !== '' && text.textContent === line[LANG];
+  shown = key;
+  clearTimeout(blinkTimer);
+  const put = () => {
+    if (line.img && !img.src.endsWith('img/' + line.img)) img.src = 'img/' + line.img;
+    text.textContent = line[LANG];
+  };
+  if (repeat) { text.textContent = ''; blinkTimer = setTimeout(put, BLINK); }
+  else put();
   hint.textContent = paused ? '暂停 · 点中间继续' : '';
-  count.textContent = (episodes.length > 1 ? '第 ' + (cur + 1) + ' 集 · ' : '') + (i + 1) + ' / ' + lines.length;
+  count.textContent = (i + 1) + ' / ' + lines.length;
+  tocBtn.textContent = '第 ' + (cur + 1) + ' 集';                        // 第几集写在目录钮上
+  seek.max = lines.length;                                             // 进度条跟着走: 先定上限, 再定位置
+  seek.value = i + 1;
+  fill();
   speedBtn.textContent = speed + '×';
   set(keyOf(episodes[cur]), i);
-  // 先把下一张图取回来, 换图时不闪
-  const after = lines[i + 1];
-  if (after && after.img && after.img !== line.img) new Image().src = 'img/' + after.img;
+  preload();
+}
+
+// 把后面 AHEAD 张不一样的图先取回来, 换图时不闪, 连点右侧时也跟得上.
+// 只留眼前这一窗: 已经在取的接着用, 不重取; 走过去了的放手 (浏览器自己的缓存里还有, 退回去不用再下).
+function preload() {
+  const keep = new Map();
+  for (let k = i + 1; k < lines.length && keep.size < AHEAD; k++) {
+    const f = lines[k].img;
+    if (!f || f === lines[i].img || keep.has(f)) continue;
+    let im = ahead.get(f);
+    if (!im) { im = new Image(); im.src = 'img/' + f; }
+    keep.set(f, im);
+  }
+  ahead = keep;
 }
 
 // 定闹钟: 到点走下一句
 function schedule() {
   clearTimeout(timer);
-  if (paused || document.hidden || atEnd()) return;
+  if (paused || document.hidden || !toc.hidden || atEnd()) return;     // 目录开着的时候也不往下走
   timer = setTimeout(next, dwell(lines[i]));
 }
 
@@ -145,10 +202,72 @@ speedBtn.addEventListener('click', (ev) => {
   schedule();
 });
 
+// 进度条. 拖着的时候只预览那一句的字和句号, 图不换 (一集的图有好几 MB, 拖一趟不该全取一遍); 松手才真的跳过去.
+seek.addEventListener('input', () => {
+  if (!lines.length) return;
+  fill();
+  const n = seek.value - 1;
+  if (n === i) { go(i); return; }                                      // 拖回了原处: 在原处松手浏览器不报 change, 所以这里就恢复原样
+  clearTimeout(timer);                                                 // 拖的时候停表
+  screenEl.classList.toggle('card', lines[n].type === 'card');
+  text.textContent = lines[n][LANG];
+  count.textContent = (n + 1) + ' / ' + lines.length;
+});
+
+// 松手 (或者焦点在进度条上时用键盘改了位置): 跳过去
+seek.addEventListener('change', () => {
+  if (!lines.length) return;
+  shown = cur + ':' + (seek.value - 1);                                // 字已经预览在屏幕上了, 不算"和上一句一模一样", 免得灭一下
+  go(seek.value - 1);
+});
+
+// 拖到一半被系统打断 (来电话之类), 浏览器不报 change: 当作没拖过
+seek.addEventListener('pointercancel', () => { if (lines.length) go(i); });
+
+seek.addEventListener('click', (ev) => ev.stopPropagation());          // 不算在点屏幕里
+
+// 目录: 一集一个钮, 点了就从那一集的开头演. 目录开着的时候不往下演 (见 schedule), 收起来接着走.
+function buildToc() {
+  episodes.forEach((id, k) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = '第 ' + (k + 1) + ' 集';
+    b.addEventListener('click', (ev) => {
+      ev.stopPropagation();                                            // 不算在"点空白处"里
+      toc.hidden = true;
+      paused = false;
+      openEpisode(k, 0);
+      keepAwake();
+    });
+    toc.appendChild(b);
+  });
+  tocBtn.hidden = episodes.length < 2;                                 // 只有一集就用不着目录
+}
+
+function openToc() {
+  [...toc.children].forEach((b, k) => b.classList.toggle('here', k === cur));   // 标出现在这一集
+  toc.hidden = false;
+  toc.children[cur].scrollIntoView({ block: 'center' });               // 集数多了要滚, 先滚到现在这一集
+  schedule();                                                          // 停表
+}
+
+function closeToc() {
+  toc.hidden = true;
+  schedule();                                                          // 接着走, 这一句从头计时
+}
+
+tocBtn.addEventListener('click', (ev) => {
+  ev.stopPropagation();                                                // 不算在点屏幕里
+  if (lines.length) openToc();
+});
+
+toc.addEventListener('click', closeToc);                               // 点空白处收起
+
 document.addEventListener('keydown', (ev) => {
   if (!lines.length) return;
-  if (ev.key === 'ArrowLeft') prev();
-  else if (ev.key === 'ArrowRight') next();
+  if (!toc.hidden) { if (ev.key === 'Escape') closeToc(); return; }    // 目录开着: 只认 Esc
+  if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }         // preventDefault: 焦点在进度条上时, 不让它自己再挪一格
+  else if (ev.key === 'ArrowRight') { ev.preventDefault(); next(); }
   else if (ev.key === ' ') { ev.preventDefault(); togglePause(); }
 });
 
@@ -162,6 +281,7 @@ fetch('data/index.json?v=' + BUILD)
   .then((r) => r.json())
   .then((d) => {
     episodes = d.episodes;
+    buildToc();
     cur = Math.max(0, episodes.indexOf(get(KEY_EP)));                  // 上次看的那一集; 没有记录就是第一集
     if (!followHash()) openEpisode(cur);
     keepAwake();

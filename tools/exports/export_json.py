@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
 
 # 表里"类型"一列的写法 -> JSON 里 type 的值. 播放器只认右边这几个.
-TYPES = {"": None, "字卡": "card", "画面": "still"}
+TYPES = {"": None, "字卡": "card", "画面": "still", "整帧": "full"}
+NO_TEXT = ("画面", "整帧")               # 这两种只放图, 屏幕上没有字
 CARD_SLOTS = ("开头", "结尾")
 
 
@@ -48,7 +49,9 @@ def to_line(row, where, problems):
     zh, en = row.get("中文", ""), row.get("英文", "")
     if kind == "字卡":                       # 字卡里用 ｜ 表示换行
         zh, en = zh.replace("｜", "\n"), en.replace("｜", "\n")
-    if not zh and kind != "画面":            # 中文留空 = 这一行不演 (画面本来就没有台词, 除外)
+    if kind == "整帧":                       # 整帧的字就在图里 (骰子板之类); 表里的"中文"只是抄录, 不显示
+        zh = en = ""
+    if not zh and kind not in NO_TEXT:       # 中文留空 = 这一行不演 (只放图的两种本来就没有字, 除外)
         return None
 
     line = {"zh": zh}
@@ -61,6 +64,12 @@ def to_line(row, where, problems):
             line["img"] = row["图片"]
         else:
             problems.append(f"{where}: 没有图片")
+    ms = row.get("时长", "")                # 这一句停多久 (毫秒); 空着就由播放器照老规矩算
+    if ms:
+        if ms.isdigit() and int(ms) > 0:
+            line["ms"] = int(ms)
+        else:
+            problems.append(f'{where}: "时长"要填毫秒数 (正整数), 填的是"{ms}", 没有采用')
     if row.get("层"):
         line["layer"] = row["层"]
     if row.get("说话人"):

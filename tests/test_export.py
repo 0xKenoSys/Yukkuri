@@ -34,6 +34,16 @@ class ToLine(unittest.TestCase):
         self.assertEqual(self.line(类型="画面", 中文="", 图片="p01_0001a.webp"),
                          {"zh": "", "type": "still", "img": "p01_0001a.webp"})
 
+    def test_full_shows_no_text(self):
+        self.assertEqual(self.line(类型="整帧", 中文="板上的字", 图片="p01_0001.webp"),
+                         {"zh": "", "type": "full", "img": "p01_0001.webp"})
+
+    def test_duration(self):
+        self.assertEqual(self.line(中文="你好", 图片="x.webp", 时长="2460"), {"zh": "你好", "img": "x.webp", "ms": 2460})
+        self.assertEqual(self.problems, [])
+        self.assertEqual(self.line(中文="你好", 图片="x.webp", 时长="两秒"), {"zh": "你好", "img": "x.webp"})
+        self.assertEqual(len(self.problems), 1)
+
     def test_card(self):
         self.assertEqual(self.line(类型="字卡", 中文="原作｜某某"), {"zh": "原作\n某某", "type": "card"})
         self.assertEqual(self.problems, [])            # 字卡不配图, 不算缺图

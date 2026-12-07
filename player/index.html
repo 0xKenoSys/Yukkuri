@@ -10,8 +10,10 @@
 <main id="screen">
   <div id="stage"><img id="img" alt=""></div>
   <p id="text"></p>
-  <div id="status"><span id="hint"></span><span id="right"><button id="speed" type="button"></button><span id="count"></span></span></div>
+  <input id="seek" type="range" min="1" max="1" value="1" step="1" aria-label="进度">
+  <div id="status"><span id="params"><span id="count"></span><button id="tocBtn" type="button"></button><button id="speed" type="button"></button></span><span id="hint"></span></div>
 </main>
+<nav id="toc" hidden></nav>
 <script src="player.js"></script>
 </body>
 </html>
