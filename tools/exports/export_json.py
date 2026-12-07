@@ -13,7 +13,6 @@
 
 表里各列怎么填、填了之后播放器怎么表现, 见 README.md 的"台词表的约定".
 """
-import csv
 import glob
 import hashlib
 import json
@@ -21,9 +20,8 @@ import os
 import shutil
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPT = os.path.join(ROOT, "script")
-DIST = os.path.join(ROOT, "dist")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import common
 
 # 表里"类型"一列的写法 -> JSON 里 type 的值. 播放器只认右边这几个.
 TYPES = {"": None, "字卡": "card", "画面": "still"}
@@ -31,8 +29,9 @@ CARD_SLOTS = ("开头", "结尾")
 
 
 def read_rows(path):
-    with open(path, encoding="utf-8-sig", newline="") as f:
-        return [{k: (v or "").strip() for k, v in row.items() if k} for row in csv.DictReader(f)]
+    """读表, 顺手把每一格两头的空白去掉."""
+    _, rows = common.read_table(path)
+    return [{k: (v or "").strip() for k, v in row.items() if k} for row in rows]
 
 
 def write_json(path, data):
@@ -72,7 +71,7 @@ def to_line(row, where, problems):
 def load_cards(problems):
     """script/cards.csv -> {"开头": [句, ...], "结尾": [句, ...]}"""
     cards = {slot: [] for slot in CARD_SLOTS}
-    path = os.path.join(SCRIPT, "cards.csv")
+    path = common.path("script", "cards.csv")
     if not os.path.exists(path):
         return cards
     for n, row in enumerate(read_rows(path), 1):
@@ -89,11 +88,11 @@ def load_cards(problems):
 
 def sync_images(used, problems):
     """dist/img 里只留用到的图: 缺的从 frames/ 抄来, 多的删掉."""
-    img_dir = os.path.join(DIST, "img")
+    img_dir = common.path("dist", "img")
     os.makedirs(img_dir, exist_ok=True)
     copied = size = 0
     for name in sorted(used):
-        found = glob.glob(os.path.join(ROOT, "frames", "*", name))
+        found = glob.glob(common.path("frames", "*", name))
         if not found:
             problems.append(f"找不到图片 {name}")
             continue
@@ -114,14 +113,13 @@ def sync_images(used, problems):
 
 
 def sync_player():
-    """player/ 下非空的文件抄到 dist/.
+    """player/ 下的文件抄到 dist/.
     index.html 里给 player.js / style.css 的地址挂上内容指纹 (?v=xxxx), 并把指纹交给播放器去取台词:
     内容一变地址就变, 浏览器不会再拿旧文件配新数据."""
-    src_dir = os.path.join(ROOT, "player")
-    names = [n for n in sorted(os.listdir(src_dir))
-             if not n.startswith(".") and os.path.getsize(os.path.join(src_dir, n)) > 0]
+    src_dir = common.path("player")
+    names = [n for n in sorted(os.listdir(src_dir)) if not n.startswith(".")]
     h = hashlib.sha1()
-    for path in [os.path.join(src_dir, n) for n in names] + sorted(glob.glob(os.path.join(DIST, "data", "*.json"))):
+    for path in [os.path.join(src_dir, n) for n in names] + sorted(glob.glob(common.path("dist", "data", "*.json"))):
         with open(path, "rb") as f:
             h.update(f.read())
     build = h.hexdigest()[:8]
@@ -132,21 +130,20 @@ def sync_player():
             html = html.replace('href="style.css"', f'href="style.css?v={build}"')
             html = html.replace('<script src="player.js"></script>',
                                 f'<script>window.BUILD="{build}"</script>\n<script src="player.js?v={build}"></script>')
-            with open(os.path.join(DIST, n), "w", encoding="utf-8") as f:
+            with open(common.path("dist", n), "w", encoding="utf-8") as f:
                 f.write(html)
         else:
-            shutil.copyfile(os.path.join(src_dir, n), os.path.join(DIST, n))
+            shutil.copyfile(os.path.join(src_dir, n), common.path("dist", n))
     print("播放器:", ", ".join(names), f"(版本 {build})")
 
 
-def main():
-    if len(sys.argv) > 1:
-        print("(现在每次都导出全部, 多写的参数不起作用)")
+def export_all():
+    """导出全部, 返回发现的问题 (每条一句话)."""
     problems = []
-    data_dir = os.path.join(DIST, "data")
+    data_dir = common.path("dist", "data")
     os.makedirs(data_dir, exist_ok=True)
 
-    tables = sorted(glob.glob(os.path.join(SCRIPT, "ep[0-9][0-9].csv")))
+    tables = sorted(glob.glob(common.path("script", "ep[0-9][0-9].csv")))
     cards = load_cards(problems)
     episodes, used_images = [], set()
     for k, table in enumerate(tables):
@@ -172,7 +169,13 @@ def main():
 
     sync_images(used_images, problems)
     sync_player()
-    for p in problems:
+    return problems
+
+
+def main():
+    if len(sys.argv) > 1:
+        print("(现在每次都导出全部, 多写的参数不起作用)")
+    for p in export_all():
         print("  !", p)
 
 

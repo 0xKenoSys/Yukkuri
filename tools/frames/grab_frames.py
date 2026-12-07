@@ -1,129 +1,193 @@
 #!/usr/bin/env python3
-"""按台词表的时间点截图, 并把文件名写回"图片"列
+"""截图
 
-用法:
-    python3 tools/frames/grab_frames.py 2 41-43,54-59,68-237      # 第 2 话, OCR 表里这几段序号
-    python3 tools/frames/grab_frames.py 3 29-194 --dry             # 只截图, 不写回表
-    python3 tools/frames/grab_frames.py 3 --at 00:09:11 --name ep03_0166a
-                                                                    # 不按表, 只在这个时间点截一张
+三种用法:
+    python3 tools/frames/grab_frames.py p04-1 75-131,137-217
+        按 OCR 表截: 第 4 话 P1, 表里这几段序号. 文件名写回 OCR 表的"图片"列.
+    python3 tools/frames/grab_frames.py p03 --at 00:09:11 --name p03_0166a
+        不按表, 只在这个时间点截一张. 给原片里没有字幕的画面用 (OCR 认不到字, 表里就没有这一行).
+    python3 tools/frames/grab_frames.py --fill 2
+        第 2 集的台词表里用到、frames/ 里却没有的图, 照表补截回来.
 
-按表截: 读 raw/ocr/epXX_ocr.csv, 每句取字幕显示区间的中点截一帧; 与上一张相比, 字幕带以上的
-画面没变, 就共用上一张. 图片存到 frames/epXX/epXX_序号.webp (序号 = 用到这张图的第一句),
-文件名写回 OCR 表的"图片"列.
+按 OCR 表截: 每句取字幕显示区间的中点截一帧; 与上一张相比, 字幕带以上的画面没变, 就共用上一张.
+图片存到 frames/<话>/<话>_<序号>.webp (序号 = 用到这张图的第一句).
 
---at: 给原片里没有字幕的画面用 (OCR 认不到字, 表里就没有这一行). 截出来之后, 在台词表里
-插一行, "类型"填"画面", "图片"填这个文件名.
+--at: 截出来之后, 在台词表里插一行, "图片"填这个文件名, "原话"填这一话, "起""止"填这个画面在原片里的
+起止时间 (没有台词的画面, "类型"填"画面"). 文件名的惯例: 前一句的图片名后面加一个字母, 如 p03_0166a.
+
+--fill: frames/ 不进版本控制, 丢了或者换了电脑, 靠它从台词表重建. 每张图回到它的出处去截:
+    文件名里的序号在 OCR 表里查得到 (p04-1_0075)   -> 那一句的中点, 和当初按表截的是同一帧
+    查不到 (手工补的, 如 p04-1_0122a)              -> 台词表里第一个用它的那一行的"原话"和"起""止"的中点
+所以手工补的行, "原话""起""止"三格不能空, 它们就是这张图的出处.
 """
 import argparse
-import csv
 import os
 import sys
 
 import cv2
 import numpy as np
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-
-def ep_name(x):
-    """话的编号 -> 文件名前缀: 3 -> ep03, 4.1 -> ep04.1 (一话分成几个 P 时用 话.P)"""
-    a, _, b = str(x).partition(".")
-    return f"ep{int(a):02d}" + (f".{b}" if b else "")
-
-
-def parse_ts(text):
-    h, m, s = text.split(":")
-    return int(h) * 3600 + int(m) * 60 + float(s)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import common
 
 
 def parse_ranges(text):
+    """"41-43,54" -> {41, 42, 43, 54}"""
     wanted = set()
-    for part in text.split(","):
-        a, _, b = part.strip().partition("-")
-        wanted.update(range(int(a), int(b or a) + 1))
+    for piece in text.split(","):
+        first, _, last = piece.strip().partition("-")
+        wanted.update(range(int(first), int(last or first) + 1))
     return wanted
 
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("ep", help="第几话; 一话分成几个 P 的写 话.P, 如 4.1")
-    p.add_argument("ranges", nargs="?", help="序号范围, 如 41-43,54-59,68-237")
-    p.add_argument("--at", help="只在这个时间点截一张, 写成 时:分:秒, 如 00:09:11")
-    p.add_argument("--name", help="配合 --at: 存成的文件名, 不带扩展名, 如 ep03_0166a")
-    p.add_argument("--band-top", type=float, default=0.74, help="字幕带上沿; 比较画面时只看它以上的部分")
-    p.add_argument("--threshold", type=float, default=4.0, help="平均像素差低于此值视为同一画面")
-    p.add_argument("--quality", type=int, default=80)
-    p.add_argument("--dry", action="store_true", help="只截图, 不写回表")
-    args = p.parse_args()
-
-    ep = ep_name(args.ep)
-    table = os.path.join(ROOT, "raw", "ocr", f"{ep}_ocr.csv")
-    video = os.path.join(ROOT, "raw", "video", f"{ep}.mp4")
-    outdir = os.path.join(ROOT, "frames", ep)
-    os.makedirs(outdir, exist_ok=True)
-
-    cap = cv2.VideoCapture(video)
+def open_video(part):
+    cap = cv2.VideoCapture(common.video_path(part))
     if not cap.isOpened():
-        sys.exit(f"打不开 {video}")
+        sys.exit(f"打不开 {os.path.relpath(common.video_path(part), common.ROOT)}")
+    return cap
 
-    if args.at:
-        if not args.name:
-            sys.exit("--at 要和 --name 一起用")
-        cap.set(cv2.CAP_PROP_POS_MSEC, parse_ts(args.at) * 1000)
-        ok, frame = cap.read()
-        if not ok:
-            sys.exit(f"读不到帧: {args.at}")
-        out = os.path.join(outdir, args.name + ".webp")
-        cv2.imwrite(out, frame, [cv2.IMWRITE_WEBP_QUALITY, args.quality])
-        print(f"已截: {os.path.relpath(out, ROOT)}")
-        return
-    if not args.ranges:
-        sys.exit("要么给序号范围, 要么用 --at")
 
-    with open(table, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
-        fields = reader.fieldnames
-        rows = list(reader)
-    wanted = parse_ranges(args.ranges)
+def read_frame(cap, seconds):
+    """取这个时间点的一帧; 读不到返回 None."""
+    cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+    ok, frame = cap.read()
+    return frame if ok else None
 
-    last_gray, last_name, last_no = None, None, None
+
+def save(frame, name, quality):
+    file = common.frame_path(name)
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    cv2.imwrite(file, frame, [cv2.IMWRITE_WEBP_QUALITY, quality])
+    return file
+
+
+def grab_one(part, at, name, quality):
+    """--at: 在一个时间点截一张."""
+    frame = read_frame(open_video(part), common.parse_ts(at))
+    if frame is None:
+        sys.exit(f"读不到帧: {at}")
+    file = save(frame, name + ".webp", quality)
+    print(f"已截: {os.path.relpath(file, common.ROOT)}")
+
+
+def grab_by_table(part, ranges, band_top, threshold, quality, dry):
+    """按 OCR 表截选中的这几段, 画面没变的相邻几句共用一张."""
+    table = common.ocr_path(part)
+    fields, rows = common.read_table(table)
+    wanted = parse_ranges(ranges)
+    cap = open_video(part)
+
+    last_gray, last_name, last_number = None, None, None
     made = reused = 0
     for row in rows:
-        no = int(row["序号"])
-        if no not in wanted:
+        number = int(row["序号"])
+        if number not in wanted:
             continue
-        mid = (parse_ts(row["起"]) + parse_ts(row["止"])) / 2
-        cap.set(cv2.CAP_PROP_POS_MSEC, mid * 1000)
-        ok, frame = cap.read()
-        if not ok:
-            print(f"  序号 {no}: 读不到帧 ({mid:.2f}s)", file=sys.stderr)
+        frame = read_frame(cap, common.midpoint(row))
+        if frame is None:
+            print(f"  序号 {number}: 读不到帧", file=sys.stderr)
             continue
-        h = frame.shape[0]
-        gray = cv2.cvtColor(frame[: int(h * args.band_top)], cv2.COLOR_BGR2GRAY).astype(np.int16)
+        height = frame.shape[0]
+        gray = cv2.cvtColor(frame[: int(height * band_top)], cv2.COLOR_BGR2GRAY).astype(np.int16)
         same = (
             last_gray is not None
-            and last_no == no - 1
-            and float(np.abs(gray - last_gray).mean()) < args.threshold
+            and last_number == number - 1
+            and float(np.abs(gray - last_gray).mean()) < threshold
         )
         if same:
             reused += 1
         else:
-            last_name = f"{ep}_{no:04d}.webp"
-            cv2.imwrite(os.path.join(outdir, last_name), frame, [cv2.IMWRITE_WEBP_QUALITY, args.quality])
+            last_name = common.frame_name(part, number)
+            save(frame, last_name, quality)
             last_gray = gray
             made += 1
-        last_no = no
+        last_number = number
         row["图片"] = last_name
 
     cap.release()
-    print(f"{ep}: 选中 {made + reused} 句, 新截 {made} 张, 共用 {reused} 句")
+    print(f"{part}: 选中 {made + reused} 句, 新截 {made} 张, 共用 {reused} 句")
+    if not dry:
+        common.write_table(table, fields, rows)
+        print(f"已写回 {os.path.relpath(table, common.ROOT)}")
 
-    if not args.dry:
-        with open(table, "w", encoding="utf-8-sig", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
-            w.writeheader()
-            w.writerows(rows)
-        print(f"已写回 {os.path.relpath(table, ROOT)}")
+
+def sources(ep):
+    """这一集用到的每张图 -> (话, 秒): 该回哪一话的哪个时间点去截. 出处不全的图对应 None.
+    只读表, 不碰视频."""
+    _, rows = common.read_table(common.script_path(ep))
+    ocr = {}                                     # 话 -> {序号: OCR 表里的那一行}, 用到哪一话才读哪一话
+    found = {}
+    for row in rows:
+        name = row.get("图片", "")
+        if not name or name in found:
+            continue
+        m = common.FRAME.fullmatch(name)
+        if m and not m.group(3):                 # 文件名不带字母: 按 OCR 表截出来的
+            part, number = m.group(1), int(m.group(2))
+            if part not in ocr:
+                table = common.ocr_path(part)
+                ocr[part] = {int(r["序号"]): r for r in common.read_table(table)[1]} if os.path.exists(table) else {}
+            if number in ocr[part]:
+                found[name] = (part, common.midpoint(ocr[part][number]))
+                continue
+        if row.get("原话") and row.get("起") and row.get("止"):
+            found[name] = (row["原话"], common.midpoint(row))
+        else:
+            found[name] = None
+    return found
+
+
+def fill(ep, quality):
+    """--fill: 把台词表里用到、frames/ 里没有的图补回来."""
+    caps = {}
+    made = have = 0
+    for name, source in sources(ep).items():
+        if not common.FRAME.fullmatch(name):
+            print(f"  ! {name}: 文件名不合规矩, 没法补")
+            continue
+        if os.path.exists(common.frame_path(name)):
+            have += 1
+            continue
+        if source is None:
+            print(f"  ! {name}: 表里这一行的 原话 / 起 / 止 没填全, 不知道去哪截")
+            continue
+        part, seconds = source
+        if part not in caps:
+            caps[part] = open_video(part)
+        frame = read_frame(caps[part], seconds)
+        if frame is None:
+            print(f"  ! {name}: 读不到帧 ({part} {common.fmt_ts(seconds)})")
+            continue
+        save(frame, name, quality)
+        made += 1
+    print(f"{ep}: 已有 {have} 张, 补截 {made} 张")
+
+
+def main():
+    p = argparse.ArgumentParser(description="截图. 三种用法见文件开头.")
+    p.add_argument("part", nargs="?", help="哪一话, 如 p04-1")
+    p.add_argument("ranges", nargs="?", help="OCR 表里的序号范围, 如 41-43,54-59,68-237")
+    p.add_argument("--at", help="只在这个时间点截一张, 写成 时:分:秒, 如 00:09:11")
+    p.add_argument("--name", help="配合 --at: 存成的文件名, 不带扩展名, 如 p03_0166a")
+    p.add_argument("--fill", metavar="集", help="按这一集的台词表, 把 frames/ 里缺的图补回来, 如 --fill 2")
+    p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
+    p.add_argument("--threshold", type=float, default=4.0, help="平均像素差低于此值视为同一画面")
+    p.add_argument("--quality", type=int, default=80)
+    p.add_argument("--dry", action="store_true", help="按表截时只截图, 不写回表")
+    args = p.parse_args()
+
+    if args.fill:
+        fill(common.ep_name(args.fill), args.quality)
+    elif not args.part:
+        sys.exit(__doc__)
+    elif args.at:
+        if not args.name:
+            sys.exit("--at 要和 --name 一起用")
+        grab_one(common.part_name(args.part), args.at, args.name, args.quality)
+    elif args.ranges:
+        grab_by_table(common.part_name(args.part), args.ranges, args.band_top, args.threshold, args.quality, args.dry)
+    else:
+        sys.exit("要么给序号范围, 要么用 --at")
 
 
 if __name__ == "__main__":

@@ -19,10 +19,11 @@ import sys
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DIST = os.path.join(ROOT, "dist")
-WATCH = [os.path.join(ROOT, "script"), os.path.join(ROOT, "player")]
-EXPORT = [sys.executable, os.path.join(ROOT, "tools", "exports", "export_json.py")]
+import common
+
+DIST = common.path("dist")
+WATCH = [common.path("script"), common.path("player")]
+EXPORT = [sys.executable, common.path("tools", "exports", "export_json.py")]
 RELOAD = (b"<script>(function(){var v=null;setInterval(function(){fetch('/__v').then(function(r){return r.text()})"
           b".then(function(t){if(v===null)v=t;else if(t!==v)location.reload()}).catch(function(){})},1000)})()</script>")
 version = 0

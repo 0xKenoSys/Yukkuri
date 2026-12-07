@@ -2,15 +2,15 @@
 """硬字幕 -> 台词表 CSV
 
 用法:
-    python ocr_subs.py ep01.mp4
-    python ocr_subs.py ep01.mp4 --top 0.70 --bottom 1.0 --ep 1 --out ep01_ocr.csv
-    python ocr_subs.py ep01.mp4 --peek 00:03:00      # 只导出一帧带识别框的预览图, 用来定 --top/--bottom
+    python3 tools/ocr/ocr_subs.py p04-1                    # raw/video/p04-1.mp4 -> raw/ocr/p04-1_ocr.csv
+    python3 tools/ocr/ocr_subs.py p04-1 --peek 00:03:00    # 只导出一帧带识别框的预览图 peek.png, 用来定 --top/--bottom
+    python3 tools/ocr/ocr_subs.py p04-1 --top 0.70         # 这一话的字幕带位置和别的不一样时
 
 流程: 抽帧 -> 裁出字幕带 -> OCR -> 相邻重复合并 -> 写 CSV
 """
 import argparse
-import csv
 import difflib
+import os
 import re
 import sys
 from collections import Counter
@@ -19,22 +19,10 @@ import cv2
 import numpy as np
 from rapidocr_onnxruntime import RapidOCR
 
-COLUMNS = ["话数", "序号", "层", "说话人", "中文", "英文", "图片", "音频", "起", "止", "字色"]
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import common
 
-
-def ts(seconds: float) -> str:
-    ms = int(round(seconds * 1000))
-    h, ms = divmod(ms, 3600_000)
-    m, ms = divmod(ms, 60_000)
-    s, ms = divmod(ms, 1000)
-    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
-
-
-def parse_ts(text: str) -> float:
-    parts = [float(p) for p in text.split(":")]
-    while len(parts) < 3:
-        parts.insert(0, 0.0)
-    return parts[0] * 3600 + parts[1] * 60 + parts[2]
+COLUMNS = ["话", "序号", "层", "说话人", "中文", "英文", "图片", "音频", "起", "止", "字色"]
 
 
 def crop_band(frame, top, bottom, scale):
@@ -92,7 +80,7 @@ def similar(a: str, b: str) -> float:
 
 def peek(args, engine):
     cap = cv2.VideoCapture(args.video)
-    cap.set(cv2.CAP_PROP_POS_MSEC, parse_ts(args.peek) * 1000)
+    cap.set(cv2.CAP_PROP_POS_MSEC, common.parse_ts(args.peek) * 1000)
     ok, frame = cap.read()
     if not ok:
         sys.exit("读不到这一帧, 换个时间点试试")
@@ -150,7 +138,7 @@ def run(args, engine):
                     segments.append(cur)
                 cur = [t, t, Counter({text: 1}), 1, Counter({color: 1})] if text else None
             if idx % (step * 40) == 0:
-                print(f"\r{ts(t)} / {ts(total / fps)}  已得 {len(segments)} 句", end="", file=sys.stderr)
+                print(f"\r{common.fmt_ts(t)} / {common.fmt_ts(total / fps)}  已得 {len(segments)} 句", end="", file=sys.stderr)
         idx += 1
     if cur:
         segments.append(cur)
@@ -168,24 +156,20 @@ def run(args, engine):
         if rows and (text.startswith(rows[-1][4]) or rows[-1][4].startswith(text)):
             # 同一句逐步显示完整: 并成一行, 留长的那版
             rows[-1][4] = max(text, rows[-1][4], key=len)
-            rows[-1][9] = ts(end + hold)
+            rows[-1][9] = common.fmt_ts(end + hold)
             continue
-        rows.append([args.ep, len(rows) + 1, "", "", text, "", "", "",
-                     ts(start), ts(end + hold), color])
+        rows.append([args.part, len(rows) + 1, "", "", text, "", "", "",
+                     common.fmt_ts(start), common.fmt_ts(end + hold), color])
 
-    with open(args.out, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f, lineterminator="\n")
-        w.writerow(COLUMNS)
-        w.writerows(rows)
-    print(f"完成: {len(rows)} 句 -> {args.out}")
+    common.write_table(args.out, COLUMNS, [dict(zip(COLUMNS, r)) for r in rows])
+    print(f"完成: {len(rows)} 句 -> {os.path.relpath(args.out, common.ROOT)}")
 
 
 def main():
     p = argparse.ArgumentParser(description="硬字幕 OCR -> 台词表 CSV")
-    p.add_argument("video")
-    p.add_argument("--out", default=None, help="输出 CSV, 默认 <视频名>_ocr.csv")
-    p.add_argument("--ep", default="1", help="话数这一列填什么")
-    p.add_argument("--top", type=float, default=0.74, help="字幕带上沿, 占画面高度的比例")
+    p.add_argument("part", help="哪一话, 如 p04-1")
+    p.add_argument("--force", action="store_true", help="OCR 表已经有了也重做 (表里填好的截图文件名会丢)")
+    p.add_argument("--top", type=float, default=common.BAND_TOP, help="字幕带上沿, 占画面高度的比例")
     p.add_argument("--bottom", type=float, default=1.0, help="字幕带下沿")
     p.add_argument("--rate", type=float, default=4.0, help="每秒看几帧")
     p.add_argument("--scale", type=float, default=2.0, help="识别前放大倍数, 低清片源放大后更好认")
@@ -195,8 +179,11 @@ def main():
     p.add_argument("--min-samples", type=int, default=2, help="至少连续出现几次才算一句")
     p.add_argument("--peek", default=None, help="只看某个时间点, 如 00:03:00")
     args = p.parse_args()
-    if args.out is None:
-        args.out = args.video.rsplit(".", 1)[0] + "_ocr.csv"
+    args.part = common.part_name(args.part)
+    args.video = common.video_path(args.part)
+    args.out = common.ocr_path(args.part)
+    if not args.peek and os.path.exists(args.out) and not args.force:
+        sys.exit(f"{os.path.relpath(args.out, common.ROOT)} 已经有了, 不覆盖 (里面可能填着截图的文件名). 确实要重做, 加 --force.")
 
     engine = RapidOCR()
     if args.peek:

@@ -11,27 +11,45 @@ script/                    台词表 —— 内容唯一的源头
 player/                    播放器 —— 播放器唯一的源头
   index.html  style.css  player.js
 tools/                     只在本机跑的脚本
+  common.py                  各脚本共用的: 路径、命名、时间、读写表、字幕带位置
+  fetch_video.sh             从 B 站取原片
   ocr/ocr_subs.py            原片硬字幕 -> OCR 表
-  ocr/band_sheets.py         校对用: 出字幕带拼图
   frames/grab_frames.py      截图
   exports/merge_script.py    起一张新的台词表
+  ocr/band_sheets.py         校对用: 出字幕带拼图
+  check_script.py            校对用: 台词表自查
   exports/export_json.py     台词表 -> 成品
   preview.py                 本地实时预览
+tests/                     测试
 deploy/publish.sh          发布到线上
 docs/字幕校对标准.md        OCR 字幕怎么改、哪些不改
 raw/video/                 原片              (不进仓库)
 raw/ocr/                   OCR 表
-frames/                    截图              (不进仓库)
+frames/                    截图              (不进仓库, 可照台词表重建)
 dist/                      成品, 生成出来的   (不进仓库, 不手改)
 ```
+
+## 集与话
+
+两个词分开用，两套名字各管各的：
+
+| | 是什么 | 名字 | 出现在 |
+|---|---|---|---|
+| **集** | 成品里的一段，读者看到的 | `ep02` | `script/ep02.csv`、`dist/data/ep02.json`、地址里的 `#ep02` |
+| **话** | 原片里的一段，下载来的 | `p03`；一话分成几个 P 时 `p04-1` | `raw/video/p04-1.mp4`、`raw/ocr/p04-1_ocr.csv`、`frames/p04-1/p04-1_0075.webp` |
+
+一集可以由几话里的若干段拼成（第 1 集 = `p03` 的一段接 `p02` 的一段），所以集号和话号对不上是正常的。
 
 ## 数据怎么流
 
 ```
-原片 raw/video/epNN.mp4
+B 站
+   │ fetch_video.sh
+   ▼
+原片 raw/video/pNN.mp4
    │ ocr_subs.py
    ▼
-OCR 表 raw/ocr/epNN_ocr.csv ──grab_frames.py──▶ 截图 frames/epNN/
+OCR 表 raw/ocr/pNN_ocr.csv ──grab_frames.py──▶ 截图 frames/pNN/
    │ merge_script.py (只在起一集时用一次)
    ▼
 台词表 script/epNN.csv   ◀── 删句、校对、改措辞都在这里
@@ -53,6 +71,8 @@ OCR 表 raw/ocr/epNN_ocr.csv ──grab_frames.py──▶ 截图 frames/epNN/
 | 本地实时预览 | `python3 tools/preview.py`，然后开 `http://localhost:8000` |
 | 发布到线上 | `deploy/publish.sh youmu` |
 | 只导出，不预览不发布 | `python3 tools/exports/export_json.py` |
+| 台词表自查 | `python3 tools/check_script.py`（只查某一集：后面加集号） |
+| 跑测试 | `python3 -m unittest discover -s tests` |
 
 预览开着的时候，`script/` 或 `player/` 里的文件一保存，会自动重新导出，页面自己刷新。
 
@@ -66,7 +86,7 @@ OCR 表 raw/ocr/epNN_ocr.csv ──grab_frames.py──▶ 截图 frames/epNN/
 
 | 列 | 填什么 | 导出时 |
 |---|---|---|
-| 话数 | 这是第几集 | 不看（集数以文件名为准） |
+| 集 | 这是第几集 | 不看（集数以文件名为准） |
 | 序号 | 这一集内从 1 数的行号，指认某一行用 | 不看 |
 | 类型 | 留空、`字卡`、`画面` 三者之一，见下 | 变成 JSON 的 `type` |
 | 层 | `桌边` 或 `故事`（尚未启用） | 变成 `layer`，播放器目前不用 |
@@ -75,7 +95,7 @@ OCR 表 raw/ocr/epNN_ocr.csv ──grab_frames.py──▶ 截图 frames/epNN/
 | 英文 | 英文台词（尚未启用） | 变成 `en` |
 | 图片 | `frames/` 下的文件名，不带目录。多句可以填同一张 | 变成 `img`，图抄进 `dist/img/` |
 | 音频 | 尚未启用 | 不看 |
-| 原话、原序号、起、止、字色 | 这一句出自原片哪一话的哪一句、起止时间、字幕颜色 | 不看；`band_sheets.py` 靠它们回原片找画面 |
+| 原话、原序号、起、止、字色 | 这一句的出处：原片哪一话（填话的名字，如 `p04-1`）、OCR 表里的第几句、起止时间、字幕颜色 | 不看；`band_sheets.py` 和 `grab_frames.py --fill` 靠它们回原片找画面 |
 
 三条规则：
 
@@ -111,7 +131,7 @@ OCR 表 raw/ocr/epNN_ocr.csv ──grab_frames.py──▶ 截图 frames/epNN/
 dist/
   index.html  style.css  player.js
   data/index.json     {"episodes": ["ep01", "ep02", ...]}
-  data/epNN.json      {"lines": [{"zh": "…", "img": "ep03_0029.webp"}, {"zh": "", "img": "…", "type": "still"}, …]}
+  data/epNN.json      {"lines": [{"zh": "…", "img": "p03_0029.webp"}, {"zh": "", "img": "…", "type": "still"}, …]}
   img/                只有用到的图
 ```
 
@@ -127,19 +147,31 @@ dist/
 
 ## 做新的一集
 
-「集」是成品里的一段，可以由原片的一话或几话里的若干段拼成。
+下面以「第 3 集取自第 5 话」为例。话的名字自己起，照 `p05`、`p05-1` 的样子。
 
-1. 片源放到 `raw/video/epNN.mp4`。
-2. `python3 tools/ocr/ocr_subs.py raw/video/epNN.mp4 --ep NN --out raw/ocr/epNN_ocr.csv`，得到 OCR 表。
+1. 取片：`tools/fetch_video.sh p05 BV号 第几P`，得到 `raw/video/p05.mp4`。要在自己电脑的终端里跑。
+2. 识别字幕：`python3 tools/ocr/ocr_subs.py p05`，得到 `raw/ocr/p05_ocr.csv`。
 3. 读 OCR 表，定下要哪几段序号。
-4. `python3 tools/frames/grab_frames.py NN 10-120`，给这几段截图。
-5. `python3 tools/exports/merge_script.py 2 4:10-120 5:3-88`，拼出 `script/ep02.csv`（例：第 2 集 = 第 4 话的 10–120 接第 5 话的 3–88）。
-6. 照 `docs/字幕校对标准.md` 校对「中文」列。
+4. 截图：`python3 tools/frames/grab_frames.py p05 10-120`。
+5. 起台词表：`python3 tools/exports/merge_script.py 3 p05:10-120`，得到 `script/ep03.csv`。几段、几话拼在一起就接着往后写：`... 3 p05:10-60 p05:75-120 p06:3-88`。
+6. 校对「中文」列：`python3 tools/ocr/band_sheets.py 3` 出拼图，照 `docs/字幕校对标准.md` 对着改；改完 `python3 tools/check_script.py 3` 自查。
 7. `python3 tools/preview.py`，边看边在表里删句、改句。
-8. 原片里没有字幕的动作画面：`python3 tools/frames/grab_frames.py 3 --at 00:09:11 --name ep03_0166a` 截一张，在表里插一行，「类型」填 `画面`，「图片」填 `ep03_0166a.webp`。
-9. `deploy/publish.sh youmu` 上线。
+8. `deploy/publish.sh youmu` 上线。
 
-第 2、4 步需要 `opencv-python`；第 2 步另需 `rapidocr_onnxruntime`。
+第 2、4、6 步的拼图需要 `opencv-python`；第 2 步另需 `rapidocr_onnxruntime`。
+
+### 手工补一行
+
+OCR 漏掉的句子、原片里没有字幕的画面，表里没有，要手工补：
+
+1. 截图：`python3 tools/frames/grab_frames.py p03 --at 00:09:11 --name p03_0166a`。文件名的惯例是前一句的图片名后面加一个字母。
+2. 在台词表里插一行：「图片」填 `p03_0166a.webp`，「原话」填 `p03`，「起」「止」填这个画面在原片里的起止时间，「原序号」留空。有台词就填「中文」；没有台词的画面，「类型」填 `画面`。
+
+「原话」「起」「止」三格就是这张图的出处，不能空：`--fill` 重建截图时，手工补的图截在「起」「止」的正中。
+
+### 截图丢了
+
+`frames/` 不进仓库。丢了或者换了电脑：`python3 tools/frames/grab_frames.py --fill 2`，照第 2 集的台词表把缺的图补回来（原片要在 `raw/video/` 里）。
 
 ## 几条规矩
 
@@ -148,12 +180,15 @@ dist/
 3. 表与代码的约定只写在本文件「台词表的约定」一节。
 4. 一次性的脚本和备份文件用完就删，git 历史里留着。
 5. 小步提交，提交前看差异。
+6. 改了 `tools/` 里的代码，跑一遍测试：`python3 -m unittest discover -s tests`。
 
 ## 已知的不足
 
 - `deploy/publish.sh` 里内嵌了一份 sitegen 流水线的副本。sitegen 那边日后有改动，这里不会跟着变。
-- `frames/` 不在版本控制里。截图的文件名取决于当时截的范围和相邻画面的合并结果，重跑一遍不保证得到同名的文件；用到的那部分在站点仓库（`deploy/<站点名>/public/img/`）里有一份。
+- 原片（`raw/video/`）只在本机，没有备份。`frames/` 可以照台词表重建，但前提是原片还在。
 - 「层」「说话人」「英文」「音频」四列还没有被播放器用上。
 - 「画面」的 2 秒、字卡的 4 秒是全局的，不能逐行指定。
 - 播放时屏幕常亮只在 https 或 localhost 下有效，手机走局域网地址预览时不生效。
-- `player/sw.js` 是空的，离线缓存尚未做。
+- 离线缓存尚未做。
+- `tools/fetch_video.sh` 里的取法是 2026 年 12 月试出来的，依赖 B 站当时的情况，哪天不通了要重新试。
+- 测试只管 `tools/` 下的 Python 脚本。播放器（`player/player.js`）和两个 shell 脚本没有自动测试，仍靠预览时肉眼看。
