@@ -174,7 +174,7 @@ def run(args, engine):
                      ts(start), ts(end + hold), color])
 
     with open(args.out, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(COLUMNS)
         w.writerows(rows)
     print(f"完成: {len(rows)} 句 -> {args.out}")

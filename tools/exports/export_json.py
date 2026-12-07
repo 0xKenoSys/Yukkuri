@@ -1,97 +1,127 @@
 #!/usr/bin/env python3
-"""台词表 -> 播放器用的 JSON, 并把用到的图片收进 dist/img
+"""台词表 -> 成品 (dist/)
 
 用法:
-    python export_json.py 1          # script/ep01.csv -> dist/data/ep01.json
-    python export_json.py            # script/ 下所有 epXX.csv
+    python3 tools/exports/export_json.py
 
-每次导出还会把 player/ 下的网页文件同步到 dist/, 所以 dist/ 整个就是能直接打开的成品:
-    python3 -m http.server -d dist 8000     然后浏览器开 http://localhost:8000
+每次都导出全部, 没有参数:
+    script/epNN.csv   -> dist/data/epNN.json    每集一份台词
+    script/cards.csv  -> 开头的字卡并进第一集最前, 结尾的字卡并进最后一集最后
+                      -> dist/data/index.json   集数清单, 播放器靠它知道有哪几集
+    frames/           -> dist/img/              只收用到的图, 没人用的删掉
+    player/           -> dist/                  播放器文件, 地址挂上内容指纹
 
-JSON 的形状:
-    {"ep": 1, "lines": [{"zh": "...", "en": "...", "img": "ep03_0029.webp", "layer": "", "who": ""}, ...]}
-空着的 en / layer / who 不写进去. 图片按文件名取, 播放器到 img/ 下找.
-"层"填"字卡"的行是黑底白字的字卡(同人声明、署名), 不配图, 中文里用 ｜ 换行.
-dist/img 里没有任何一集用到的图片会被删掉.
-"层"填"画面"的行没有台词, 只放一张图停一下(原片里没有字幕的动作画面).
-其余"中文"为空的行跳过(在表里把一句的中文清空, 就等于删掉这一句).
+表里各列怎么填、填了之后播放器怎么表现, 见 README.md 的"台词表的约定".
 """
 import csv
 import glob
 import hashlib
 import json
 import os
-import re
 import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-KEYS = [("zh", "中文"), ("en", "英文"), ("img", "图片"), ("layer", "层"), ("who", "说话人")]
+SCRIPT = os.path.join(ROOT, "script")
+DIST = os.path.join(ROOT, "dist")
+
+# 表里"类型"一列的写法 -> JSON 里 type 的值. 播放器只认右边这几个.
+TYPES = {"": None, "字卡": "card", "画面": "still"}
+CARD_SLOTS = ("开头", "结尾")
 
 
-def find_image(name):
-    hits = glob.glob(os.path.join(ROOT, "frames", "*", name))
-    return hits[0] if hits else None
+def read_rows(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return [{k: (v or "").strip() for k, v in row.items() if k} for row in csv.DictReader(f)]
 
 
-def export(table):
-    ep = int(re.search(r"ep(\d+)\.csv$", table).group(1))
-    img_dir = os.path.join(ROOT, "dist", "img")
-    data_dir = os.path.join(ROOT, "dist", "data")
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def to_line(row, where, problems):
+    """表里的一行 -> JSON 里的一句. 返回 None 表示这一行不进成品."""
+    kind = row.get("类型", "")
+    if kind not in TYPES:
+        problems.append(f'{where}: "类型"填了不认识的"{kind}", 当作普通台词')
+        kind = ""
+    zh, en = row.get("中文", ""), row.get("英文", "")
+    if kind == "字卡":                       # 字卡里用 ｜ 表示换行
+        zh, en = zh.replace("｜", "\n"), en.replace("｜", "\n")
+    if not zh and kind != "画面":            # 中文留空 = 这一行不演 (画面本来就没有台词, 除外)
+        return None
+
+    line = {"zh": zh}
+    if en:
+        line["en"] = en
+    if TYPES[kind]:
+        line["type"] = TYPES[kind]
+    if kind != "字卡":                       # 字卡不配图, 其余每句都该有图
+        if row.get("图片"):
+            line["img"] = row["图片"]
+        else:
+            problems.append(f"{where}: 没有图片")
+    if row.get("层"):
+        line["layer"] = row["层"]
+    if row.get("说话人"):
+        line["who"] = row["说话人"]
+    return line
+
+
+def load_cards(problems):
+    """script/cards.csv -> {"开头": [句, ...], "结尾": [句, ...]}"""
+    cards = {slot: [] for slot in CARD_SLOTS}
+    path = os.path.join(SCRIPT, "cards.csv")
+    if not os.path.exists(path):
+        return cards
+    for n, row in enumerate(read_rows(path), 1):
+        where = f"cards.csv 第 {n} 张"
+        slot = row.get("位置", "")
+        if slot not in cards:
+            problems.append(f'{where}: "位置"只能填 开头 / 结尾, 填的是"{slot}"')
+            continue
+        line = to_line({**row, "类型": "字卡"}, where, problems)
+        if line:
+            cards[slot].append(line)
+    return cards
+
+
+def sync_images(used, problems):
+    """dist/img 里只留用到的图: 缺的从 frames/ 抄来, 多的删掉."""
+    img_dir = os.path.join(DIST, "img")
     os.makedirs(img_dir, exist_ok=True)
-    os.makedirs(data_dir, exist_ok=True)
-
-    lines, images, problems = [], set(), []
-    with open(table, encoding="utf-8-sig", newline="") as f:
-        for row in csv.DictReader(f):
-            zh = (row.get("中文") or "").strip()
-            still = (row.get("层") or "").strip() == "画面"      # 没有台词、只放一张图的行
-            if not zh and not still:
-                continue
-            line = {k: (row.get(col) or "").strip() for k, col in KEYS}
-            card = line["layer"] == "字卡"
-            if card:
-                line["zh"] = line["zh"].replace("｜", "\n")     # 字卡里用 ｜ 表示换行
-            line = {k: v for k, v in line.items() if v or k == "zh" or (k == "img" and not card)}
-            if card:
-                pass
-            elif not line["img"]:
-                problems.append(f"序号 {row.get('序号')}: 没有图片")
-            else:
-                images.add(line["img"])
-            lines.append(line)
-
     copied = size = 0
-    for name in sorted(images):
-        src = find_image(name)
-        if not src:
+    for name in sorted(used):
+        found = glob.glob(os.path.join(ROOT, "frames", "*", name))
+        if not found:
             problems.append(f"找不到图片 {name}")
             continue
-        dst = os.path.join(img_dir, name)
+        src, dst = found[0], os.path.join(img_dir, name)
         if not os.path.exists(dst) or os.path.getmtime(dst) < os.path.getmtime(src):
             shutil.copyfile(src, dst)
             copied += 1
         size += os.path.getsize(src)
-
-    out = os.path.join(data_dir, f"ep{ep:02d}.json")
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump({"ep": ep, "lines": lines}, f, ensure_ascii=False, separators=(",", ":"))
-
-    print(f"{os.path.relpath(out, ROOT)}: {len(lines)} 句, {os.path.getsize(out) / 1024:.0f} KB; "
-          f"图片 {len(images)} 张, {size / 1e6:.1f} MB (本次复制 {copied} 张)")
-    for p in problems:
-        print("  !", p)
+    removed = 0
+    for name in os.listdir(img_dir):
+        if name not in used and not name.startswith("."):
+            try:
+                os.remove(os.path.join(img_dir, name))
+                removed += 1
+            except OSError:
+                pass
+    print(f"图片: {len(used)} 张, {size / 1e6:.1f} MB (新抄 {copied} 张, 删掉 {removed} 张)")
 
 
 def sync_player():
     """player/ 下非空的文件抄到 dist/.
     index.html 里给 player.js / style.css 的地址挂上内容指纹 (?v=xxxx), 并把指纹交给播放器去取台词:
     内容一变地址就变, 浏览器不会再拿旧文件配新数据."""
-    src_dir, dst_dir = os.path.join(ROOT, "player"), os.path.join(ROOT, "dist")
+    src_dir = os.path.join(ROOT, "player")
     names = [n for n in sorted(os.listdir(src_dir))
              if not n.startswith(".") and os.path.getsize(os.path.join(src_dir, n)) > 0]
     h = hashlib.sha1()
-    for path in [os.path.join(src_dir, n) for n in names] + sorted(glob.glob(os.path.join(dst_dir, "data", "*.json"))):
+    for path in [os.path.join(src_dir, n) for n in names] + sorted(glob.glob(os.path.join(DIST, "data", "*.json"))):
         with open(path, "rb") as f:
             h.update(f.read())
     build = h.hexdigest()[:8]
@@ -102,40 +132,48 @@ def sync_player():
             html = html.replace('href="style.css"', f'href="style.css?v={build}"')
             html = html.replace('<script src="player.js"></script>',
                                 f'<script>window.BUILD="{build}"</script>\n<script src="player.js?v={build}"></script>')
-            with open(os.path.join(dst_dir, n), "w", encoding="utf-8") as f:
+            with open(os.path.join(DIST, n), "w", encoding="utf-8") as f:
                 f.write(html)
         else:
-            shutil.copyfile(os.path.join(src_dir, n), os.path.join(dst_dir, n))
-    print("player -> dist:", ", ".join(names), f"(版本 {build})")
-
-
-def prune_images():
-    """删掉 dist/img 里没有任何一集引用的图片"""
-    used = set()
-    for path in glob.glob(os.path.join(ROOT, "dist", "data", "ep*.json")):
-        with open(path, encoding="utf-8") as f:
-            used.update(l["img"] for l in json.load(f)["lines"] if l.get("img"))
-    img_dir = os.path.join(ROOT, "dist", "img")
-    extra = [n for n in sorted(os.listdir(img_dir)) if n not in used and not n.startswith(".")]
-    removed = 0
-    for n in extra:
-        try:
-            os.remove(os.path.join(img_dir, n)); removed += 1
-        except OSError:
-            pass
-    if extra:
-        print(f"dist/img: 多余 {len(extra)} 张, 已删 {removed} 张")
+            shutil.copyfile(os.path.join(src_dir, n), os.path.join(DIST, n))
+    print("播放器:", ", ".join(names), f"(版本 {build})")
 
 
 def main():
     if len(sys.argv) > 1:
-        tables = [os.path.join(ROOT, "script", f"ep{int(a):02d}.csv") for a in sys.argv[1:]]
-    else:
-        tables = sorted(glob.glob(os.path.join(ROOT, "script", "ep[0-9][0-9].csv")))
-    for t in tables:
-        export(t)
-    prune_images()
+        print("(现在每次都导出全部, 多写的参数不起作用)")
+    problems = []
+    data_dir = os.path.join(DIST, "data")
+    os.makedirs(data_dir, exist_ok=True)
+
+    tables = sorted(glob.glob(os.path.join(SCRIPT, "ep[0-9][0-9].csv")))
+    cards = load_cards(problems)
+    episodes, used_images = [], set()
+    for k, table in enumerate(tables):
+        ep = os.path.basename(table)[:-len(".csv")]                 # ep01
+        lines = []
+        for row in read_rows(table):
+            line = to_line(row, f"{ep} 序号 {row.get('序号')}", problems)
+            if line:
+                lines.append(line)
+        if k == 0:
+            lines = cards["开头"] + lines
+        if k == len(tables) - 1:
+            lines = lines + cards["结尾"]
+        write_json(os.path.join(data_dir, ep + ".json"), {"lines": lines})
+        used_images.update(line["img"] for line in lines if "img" in line)
+        episodes.append(ep)
+        print(f"{ep}: {len(lines)} 句")
+
+    write_json(os.path.join(data_dir, "index.json"), {"episodes": episodes})
+    for path in glob.glob(os.path.join(data_dir, "*.json")):       # 表已经不在了的集, 成品里也撤掉
+        if os.path.basename(path)[:-len(".json")] not in episodes + ["index"]:
+            os.remove(path)
+
+    sync_images(used_images, problems)
     sync_player()
+    for p in problems:
+        print("  !", p)
 
 
 if __name__ == "__main__":
