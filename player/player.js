@@ -14,7 +14,7 @@
 
 const LANG = 'zh';
 const SPEEDS = [0.75, 1, 1.5, 2];
-const RUN_MS = 700;                              // 只放图、表里"时长"不超过这么多毫秒的行, 算连续帧里的一帧 (见 isFrame)
+const RUN_MS = 700;                              // 只放图或者"续"的行, 表里"时长"不超过这么多毫秒的, 算连续帧里的一帧 (见 isFrame)
 const BLINK = 150;                               // 相邻两句的字一模一样时, 换句之间字先灭这么久 (毫秒)
 const AHEAD = 8;                                 // 往后先取几张图. 连点右侧时图跟得上, 靠的就是这个数; 一张约 30 KB
 const BUILD = window.BUILD || '';                // 内容指纹, 导出脚本写在 index.html 里; 挂在地址后面, 防旧缓存
@@ -175,11 +175,12 @@ function prev() {
   else if (cur > 0) openEpisode(cur - 1, -1);                          // 退回上一集的最后一句
 }
 
-// 第 k 句是不是连续帧里的一帧: 只放图 (画面 / 整帧), 表里"时长"填了, 而且很短.
-// 这种行是一个动作拆出来的, 一帧只停一百来毫秒.
+// 第 k 句是不是连续帧里的一帧: 只放图 (画面 / 整帧) 或者"续", 表里"时长"填了, 而且很短.
+// 这种行是一个动作拆出来的, 一帧只停一两百毫秒.
+// "续"的那种: 一句话说着的时候画面一直在动 (人走近、头像往边上退), 字留着, 底下的图一帧一帧换.
 function isFrame(k) {
   const line = lines[k];
-  return !!line && (line.type === 'still' || line.type === 'full') && line.ms > 0 && line.ms <= RUN_MS;
+  return !!line && (line.type === 'still' || line.type === 'full' || line.type === 'cont') && line.ms > 0 && line.ms <= RUN_MS;
 }
 
 // 读者亲手往后跳 (点右侧 / →). 正放着连续帧: 剩下的整段跳过, 落到它后面那一句.
@@ -203,6 +204,8 @@ function stepPrev() {
   if (paused) { prev(); return; }
   let k = i - 1;
   while (k >= 0 && isFrame(k)) k--;                                    // k: 这一段前面那一句 (上一句不是连续帧的话, 就是上一句)
+  // 这一段要是"续"的帧, 带着字的那一句 (k) 是它的头一帧, 算在这一段里: 重放从它起, 退过去要再往前一句
+  if (k >= 0 && lines[k + 1].type === 'cont' && isFrame(k + 1)) k--;
   if (!isFrame(i) && k < i - 1) go(k + 1);                             // 刚看完一段: 从它的第一帧重放
   else if (k >= 0) go(k);
   else if (cur > 0) openEpisode(cur - 1, -1);                          // 这一集开头就是连续帧 (或者本来就在第一句): 退回上一集
