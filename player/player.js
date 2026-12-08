@@ -9,10 +9,12 @@
 //   index.json   {"episodes": ["ep01", "ep02", ...]}         有哪几集; 按这个顺序连着演
 //   epNN.json    {"lines": [{zh, img, type, ...}, ...]}      一集的台词
 // 一句的 type: 没有 = 普通台词;  "card" = 黑底白字的字卡;  "still" = 没有台词、只放图的画面;
-//              "full" = 也是只放图, 但露出整帧, 连字幕带那一截 (骰子板之类, 字就在图里).
+//              "full" = 也是只放图, 但露出整帧, 连字幕带那一截 (骰子板之类, 字就在图里);
+//              "cont" = 接着上一句: 话还没说完, 画面换了. 字和上一句一样, 只换图, 字不灭.
 
 const LANG = 'zh';
 const SPEEDS = [0.75, 1, 1.5, 2];
+const RUN_MS = 700;                              // 只放图、表里"时长"不超过这么多毫秒的行, 算连续帧里的一帧 (见 isFrame)
 const BLINK = 150;                               // 相邻两句的字一模一样时, 换句之间字先灭这么久 (毫秒)
 const AHEAD = 8;                                 // 往后先取几张图. 连点右侧时图跟得上, 靠的就是这个数; 一张约 30 KB
 const BUILD = window.BUILD || '';                // 内容指纹, 导出脚本写在 index.html 里; 挂在地址后面, 防旧缓存
@@ -93,9 +95,10 @@ function showLine() {
   const line = lines[i];
   screenEl.classList.toggle('card', line.type === 'card');             // 字卡的样子在 style.css 里
   fit();                                                               // 整帧露不露, 看台上真正显示着的是哪张图
-  // 换了一句, 字却和屏幕上的一模一样 (几个人先后说同一句话): 字先灭一瞬, 再连图带字一起亮, 看得出是新的一句
+  // 换了一句, 字却和屏幕上的一模一样 (几个人先后说同一句话): 字先灭一瞬, 再连图带字一起亮, 看得出是新的一句.
+  // "cont" 的行除外: 那是同一句话底下换了画面, 字留着不动
   const key = cur + ':' + i;
-  const repeat = key !== shown && line[LANG] !== '' && text.textContent === line[LANG];
+  const repeat = key !== shown && line.type !== 'cont' && line[LANG] !== '' && text.textContent === line[LANG];
   shown = key;
   clearTimeout(blinkTimer);
   if (repeat) { text.textContent = ''; blinkTimer = setTimeout(putLine, BLINK, line); }
@@ -172,6 +175,40 @@ function prev() {
   else if (cur > 0) openEpisode(cur - 1, -1);                          // 退回上一集的最后一句
 }
 
+// 第 k 句是不是连续帧里的一帧: 只放图 (画面 / 整帧), 表里"时长"填了, 而且很短.
+// 这种行是一个动作拆出来的, 一帧只停一百来毫秒.
+function isFrame(k) {
+  const line = lines[k];
+  return !!line && (line.type === 'still' || line.type === 'full') && line.ms > 0 && line.ms <= RUN_MS;
+}
+
+// 读者亲手往后跳 (点右侧 / →). 正放着连续帧: 剩下的整段跳过, 落到它后面那一句.
+// 从前一句点进来不算 —— 那是走到这一段的第一帧, 动作照常放.
+// 暂停着的时候不跳, 一帧一帧走, 好停下来细看.
+function stepNext() {
+  if (paused || !isFrame(i)) { next(); return; }
+  let k = i;
+  while (isFrame(k)) k++;
+  if (k < lines.length) go(k);
+  else if (cur < episodes.length - 1) openEpisode(cur + 1, 0);
+  else go(lines.length - 1);
+}
+
+// 读者亲手往回跳 (点左侧 / ←). 连续帧当成一整段:
+//   上一句是一段连续帧 (刚看完它): 回到这一段的第一帧, 从头再放一遍;
+//   正放着连续帧: 整段退过去, 落到这一段前面那一句.
+// 退到当中某一帧上是没有用的: 它只停一百来毫秒, 手还没点第二下, 就又自己走回来了.
+// 暂停着的时候不跳, 一帧一帧退.
+function stepPrev() {
+  if (paused) { prev(); return; }
+  let k = i - 1;
+  while (k >= 0 && isFrame(k)) k--;                                    // k: 这一段前面那一句 (上一句不是连续帧的话, 就是上一句)
+  if (!isFrame(i) && k < i - 1) go(k + 1);                             // 刚看完一段: 从它的第一帧重放
+  else if (k >= 0) go(k);
+  else if (cur > 0) openEpisode(cur - 1, -1);                          // 这一集开头就是连续帧 (或者本来就在第一句): 退回上一集
+  else if (i > 0) go(0);
+}
+
 function togglePause() {
   if (atEnd()) { paused = false; openEpisode(0, 0); return; }          // 全部演完了再点, 从头来
   paused = !paused;
@@ -204,8 +241,8 @@ screenEl.addEventListener('click', (ev) => {
   if (!lines.length) return;
   const box = screenEl.getBoundingClientRect();
   const x = (ev.clientX - box.left) / box.width;
-  if (x < 0.3) prev();
-  else if (x > 0.7) next();
+  if (x < 0.3) stepPrev();
+  else if (x > 0.7) stepNext();
   else togglePause();
 });
 
@@ -281,8 +318,8 @@ toc.addEventListener('click', closeToc);                               // 点空
 document.addEventListener('keydown', (ev) => {
   if (!lines.length) return;
   if (!toc.hidden) { if (ev.key === 'Escape') closeToc(); return; }    // 目录开着: 只认 Esc
-  if (ev.key === 'ArrowLeft') { ev.preventDefault(); prev(); }         // preventDefault: 焦点在进度条上时, 不让它自己再挪一格
-  else if (ev.key === 'ArrowRight') { ev.preventDefault(); next(); }
+  if (ev.key === 'ArrowLeft') { ev.preventDefault(); stepPrev(); }         // preventDefault: 焦点在进度条上时, 不让它自己再挪一格
+  else if (ev.key === 'ArrowRight') { ev.preventDefault(); stepNext(); }
   else if (ev.key === ' ') { ev.preventDefault(); togglePause(); }
 });
 

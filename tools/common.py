@@ -19,7 +19,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BAND_TOP = 0.74
 
 PART = re.compile(r"p\d\d(-\d+)?")                               # 话的名字: p03, p04-1
-FRAME = re.compile(r"(p\d\d(?:-\d+)?)_(\d{4})([a-z]?)\.webp")    # 截图的名字: p04-1_0075.webp, p04-1_0122a.webp
+# 截图的名字: p04-1_0075.webp, p04-1_0122a.webp. 末尾带 _loop 的是动图 (连着几帧, 自己循环): p06_0023_loop.webp
+# _loop 后面可以跟一个数, 是这张动图取几帧: p06_0236_loop6.webp (不写就照 loop.py 的 FRAMES)
+FRAME = re.compile(r"(p\d\d(?:-\d+)?)_(\d{4})([a-z]?)(_loop\d*)?\.webp")
 
 
 def path(*parts):
@@ -56,6 +58,12 @@ def script_path(ep):
 def frame_name(part, number, suffix=""):
     """截图的文件名: ("p04-1", 75) -> p04-1_0075.webp.  手工补的图在序号后加一个字母: p04-1_0122a.webp"""
     return f"{part}_{int(number):04d}{suffix}.webp"
+
+
+def is_loop(name):
+    """这张图是不是动图 (名字末尾带 _loop). 动图怎么来的见 tools/frames/loop.py"""
+    m = FRAME.fullmatch(name)
+    return bool(m and m.group(4))
 
 
 def frame_path(name):

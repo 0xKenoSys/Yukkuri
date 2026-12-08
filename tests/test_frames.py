@@ -10,6 +10,12 @@ try:
 except ImportError:                      # 这台机器没装 opencv, 截图本来也跑不了
     grab_frames = None
 
+try:
+    import loop
+    loop.pillow()
+except (ImportError, SystemExit):        # 没装 opencv 或者 Pillow, 动图做不了
+    loop = None
+
 OCR = ["话", "序号", "中文", "图片", "起", "止"]
 SCRIPT = ["序号", "类型", "中文", "图片", "原话", "原序号", "起", "止"]
 
@@ -39,6 +45,17 @@ class Sources(helper.TempRepo):
             "p01_0001.webp": ("p01", 11.0),
             "p01_0002a.webp": ("p01", 22.0),
             "p01_0002b.webp": None,
+        })
+
+    def test_loops_come_from_the_same_place(self):
+        # 动图的出处和单帧的图是一个规矩, 只是从那一帧起连着取几帧
+        self.table("script/ep01.csv", SCRIPT, [
+            ["1", "", "甲", "p01_0001_loop.webp", "p01", "1", "00:00:10.000", "00:00:12.000"],
+            ["2", "续", "甲", "p01_0001a_loop.webp", "p01", "", "00:00:12.500", "00:00:13.500"],
+        ])
+        self.assertEqual(grab_frames.sources("ep01"), {
+            "p01_0001_loop.webp": ("p01", 11.0),
+            "p01_0001a_loop.webp": ("p01", 13.0),
         })
 
     def test_ranges(self):
@@ -76,6 +93,40 @@ class SameFrame(unittest.TestCase):
         self.assertEqual(better(3.1, {-1: 0.0, 1: 4.2}), -1)                  # 表里记晚了一帧
         self.assertEqual(better(2.6, {-1: 3.9, 1: 1.5, 2: 4.0}), 1)           # 换了机器压法不同, 仍然看得出记早了一帧
         self.assertEqual(better(1.9, {-1: 1.88, 1: 1.93, 2: 1.9}), 0)         # 画面没动, 几帧都一样: 不算记错
+
+
+@unittest.skipIf(loop is None, "没装 opencv-python 或 Pillow")
+class Loop(unittest.TestCase):
+    """动图: 连着几帧存成一张自己循环的 webp"""
+
+    def frames(self, start=0):
+        """现画一段抖动: 方块隔一帧回一次原位, 中间那一帧偏出去. start 是从这一段的第几帧取起."""
+        offsets = [0, 5, 0, -4, 0, 6, 0, -3, 0, 2, 0, -6]
+        return [SameFrame.frame(None, moved=offsets[start + k]) for k in range(loop.FRAMES)]
+
+    def test_round_trip(self):
+        data = loop.encode(self.frames(), 20, 80)
+        back = loop.decode(data)
+        self.assertEqual(len(back), loop.FRAMES)                                # 一帧不少
+        self.assertEqual(back[0].shape, self.frames()[0].shape)
+        self.assertGreater(float(np.abs(back[0].astype(int) - back[1]).mean()), 1)   # 帧和帧确实不一样: 存下来的是动的
+
+    def test_distance(self):
+        have = loop.decode(loop.encode(self.frames(), 20, 80))
+        self.assertEqual(loop.distance(have, self.frames(), 80), 0)             # 同一段, 同一个压法
+        self.assertGreater(loop.distance(have, self.frames(start=1), 80), 1)    # 出处记晚了一帧
+        self.assertIsNone(loop.distance(have, None, 80))
+        self.assertIsNone(loop.distance(have, self.frames()[:4], 80))           # 帧数不一样
+        self.assertIsNone(loop.distance(None, self.frames(), 80))
+
+    def test_take_stops_when_the_video_runs_out(self):
+        class Cap:                                                              # 只剩 3 帧的片子
+            left = 3
+            def read(self):
+                self.left -= 1
+                return (self.left >= 0, "帧")
+        self.assertIsNone(loop.take(Cap()))
+        self.assertEqual(loop.take(Cap(), 3), ["帧"] * 3)
 
 
 if __name__ == "__main__":

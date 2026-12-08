@@ -316,7 +316,8 @@ class Player(unittest.TestCase):
         self.assertEqual(self.count(), "7 / 8")
         self.wait(1)
         self.assertEqual(self.count(), "8 / 8")
-        self.tap("左")
+        self.drag_seek(7, release=True)                        # 点左侧退不到这一帧上 (见下一条), 用进度条回去
+        self.assertEqual(self.count(), "7 / 8")
         for label in ("1.5×", "2×"):
             self.page.click("#speed")
             self.assertEqual(self.page.text_content("#speed"), label)
@@ -324,6 +325,34 @@ class Player(unittest.TestCase):
         self.assertEqual(self.count(), "7 / 8")
         self.wait(1)
         self.assertEqual(self.count(), "8 / 8")
+
+    def test_taps_step_over_a_run_of_frames(self):
+        """连续帧 (只放图、"时长"很短的行) 手点的时候当成一整段:
+        刚看完往回点, 从头重放; 正放着往回点, 整段退过去; 正放着往后点, 剩下的跳过"""
+        self.open("#8", "8 / 8")
+        self.tap("左")                                         # 第 7 句是 120 毫秒的一帧: 回到这一段的开头重放
+        self.assertEqual(self.count(), "7 / 8")
+        self.wait(120)                                         # 放完, 自己走回第 8 句
+        self.assertEqual(self.count(), "8 / 8")
+        self.tap("左")
+        self.assertEqual(self.count(), "7 / 8")
+        self.tap("左")                                         # 正放着再往回点: 整段退过去, 落到它前面那一句
+        self.assertEqual(self.count(), "6 / 8")
+        self.tap("右")                                         # 从前一句点进来: 走到这一段的第一帧, 动作照常放
+        self.assertEqual(self.count(), "7 / 8")
+        self.tap("右")                                         # 正放着: 剩下的跳过
+        self.assertEqual(self.count(), "8 / 8")
+
+    def test_paused_taps_go_frame_by_frame(self):
+        """暂停着的时候不跳, 一帧一帧走"""
+        self.open("#8", "8 / 8")
+        self.tap("中")
+        self.tap("左")
+        self.assertEqual(self.count(), "7 / 8")
+        self.wait(60_000)
+        self.assertEqual(self.count(), "7 / 8")
+        self.tap("左")
+        self.assertEqual(self.count(), "6 / 8")
 
     def test_pause(self):
         self.open("#2", "2 / 8")

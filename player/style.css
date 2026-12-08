@@ -30,6 +30,7 @@ body {
 }
 #img { width: 100%; display: block; }
 #text {
+  white-space: pre-line;                           /* 台词里的换行 (表里写作 ｜) 照着折行 */
   flex: 1; padding: 20px 18px;
   font-size: 20px; line-height: 1.7; letter-spacing: 0.02em;
 }

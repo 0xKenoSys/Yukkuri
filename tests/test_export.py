@@ -38,6 +38,14 @@ class ToLine(unittest.TestCase):
         self.assertEqual(self.line(类型="整帧", 中文="板上的字", 图片="p01_0001.webp"),
                          {"zh": "", "type": "full", "img": "p01_0001.webp"})
 
+    def test_cont_keeps_its_text(self):
+        self.assertEqual(self.line(类型="续", 中文="上一句", 图片="p01_0001a.webp"),
+                         {"zh": "上一句", "type": "cont", "img": "p01_0001a.webp"})
+
+    def test_line_break_in_plain_line(self):
+        self.assertEqual(self.line(中文="“甲”｜“乙”", 图片="p01_0001.webp"),
+                         {"zh": "“甲”\n“乙”", "img": "p01_0001.webp"})
+
     def test_duration(self):
         self.assertEqual(self.line(中文="你好", 图片="x.webp", 时长="2460"), {"zh": "你好", "img": "x.webp", "ms": 2460})
         self.assertEqual(self.problems, [])

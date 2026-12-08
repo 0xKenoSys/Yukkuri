@@ -23,6 +23,10 @@
     查不到 (手工补的, 如 p04-1_0122a)              -> 台词表里第一个用它的那一行的"原话"和"起""止"的中点
 所以手工补的行, "原话""起""止"三格不能空, 它们就是这张图的出处.
 
+动图 (名字末尾带 _loop, 如 p06_0023_loop.webp): 画面里有一处一直在抖的镜头用. 不用另外截: 在台词表里把
+"图片"改成带 _loop 的名字, 跑 --fill, 它从这张图的出处那一帧起连着取几帧, 存成一张自己循环的图.
+出处的规矩同上; --check 也照着比. 细节见同一个文件夹里的 loop.py.
+
 --check: 出处记得对不对, 靠它验. 取帧是把时间折成"第几帧"再去取的, 四舍五入; "起""止"的正中要是恰好落在
 两帧交界上, 取到前一帧还是后一帧就说不准, 画面在动的地方两帧不是一张图. 对不上的它会列出来, 连同偏了几帧:
 把那一行的"起""止"改到对得上为止 (单帧的, 两格都填那一帧的时间).
@@ -36,6 +40,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
+import loop
 
 
 def parse_ranges(text):
@@ -57,6 +62,12 @@ def open_video(part):
 def read_frame(cap, seconds):
     """取这个时间点的一帧; 读不到返回 None."""
     cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+    ok, frame = cap.read()
+    return frame if ok else None
+
+
+def take_one(cap):
+    """从 cap 现在停的位置取一帧; 读不到返回 None. (动图那边对应的是 loop.take, 连着取几帧)"""
     ok, frame = cap.read()
     return frame if ok else None
 
@@ -161,11 +172,17 @@ def fill(ep, quality):
         part, seconds = source
         if part not in caps:
             caps[part] = open_video(part)
-        frame = read_frame(caps[part], seconds)
-        if frame is None:
+        cap = caps[part]
+        cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+        got = loop.take(cap, loop.count(name)) if common.is_loop(name) else take_one(cap)
+        if got is None:
             print(f"  ! {name}: 读不到帧 ({part} {common.fmt_ts(seconds)})")
             continue
-        save(frame, name, quality)
+        os.makedirs(os.path.dirname(common.frame_path(name)), exist_ok=True)
+        if common.is_loop(name):
+            loop.save(got, name, cap.get(cv2.CAP_PROP_FPS), quality)
+        else:
+            save(got, name, quality)
         made += 1
     print(f"{ep}: 已有 {have} 张, 补截 {made} 张")
 
@@ -212,10 +229,15 @@ def check(ep, quality):
         part, seconds = source
         if part not in caps:
             caps[part] = open_video(part)
-        cap, have = caps[part], cv2.imread(file)
-        frame = read_frame(cap, seconds)
-        at = int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1          # 刚才取到的是原片的第几帧
-        here = distance(have, frame, quality)
+        cap = caps[part]
+        # 单帧的图取一帧、比一帧; 动图连着取几帧、几帧一起比. 往下的做法两样是一样的
+        if common.is_loop(name):
+            have, take, differ = loop.decode(file), (lambda c: loop.take(c, loop.count(name))), loop.distance
+        else:
+            have, take, differ = cv2.imread(file), take_one, distance
+        cap.set(cv2.CAP_PROP_POS_MSEC, seconds * 1000)
+        at = int(cap.get(cv2.CAP_PROP_POS_FRAMES))              # 出处是原片的第几帧 (动图: 第一帧)
+        here = differ(have, take(cap), quality)
         if here is None:
             wrong.append(f"{name}: 读不到帧, 或者图的尺寸和原片不一样 ({part} {common.fmt_ts(seconds)})")
             continue
@@ -223,9 +245,9 @@ def check(ep, quality):
         if here > 0:                                             # 不是一模一样: 看看前后几帧
             for k in [k for k in range(-NEAR, NEAR + 1) if k and at + k >= 0]:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, at + k)
-                ok, near = cap.read()
-                if ok and distance(have, near, quality) is not None:
-                    others[k] = distance(have, near, quality)
+                d = differ(have, take(cap), quality)
+                if d is not None:
+                    others[k] = d
         k = clearly_better(here, others)
         if k:
             wrong.append(f"{name}: 表里记的出处是 {part} {common.fmt_ts(seconds)}, 现有的图却是它"

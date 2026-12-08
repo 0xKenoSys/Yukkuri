@@ -25,6 +25,13 @@ class Names(unittest.TestCase):
         with self.assertRaises(SystemExit):
             common.frame_path("ep03_0029.webp")
 
+    def test_loop_names(self):
+        for name in ("p06_0023_loop.webp", "p06_0022a_loop.webp", "p06_0236_loop6.webp"):   # 动图: 末尾带 _loop, 后面可以跟帧数
+            self.assertTrue(common.is_loop(name), name)
+            self.assertTrue(common.frame_path(name).endswith(os.path.join("frames", "p06", name)))
+        for name in ("p06_0023.webp", "p06_0022a.webp", "p06_0023_loop.png", "随便.webp"):
+            self.assertFalse(common.is_loop(name), name)
+
 
 class Time(unittest.TestCase):
     def test_parse(self):

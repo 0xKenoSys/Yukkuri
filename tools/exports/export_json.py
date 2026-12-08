@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
 
 # 表里"类型"一列的写法 -> JSON 里 type 的值. 播放器只认右边这几个.
-TYPES = {"": None, "字卡": "card", "画面": "still", "整帧": "full"}
+TYPES = {"": None, "字卡": "card", "画面": "still", "整帧": "full", "续": "cont"}
 NO_TEXT = ("画面", "整帧")               # 这两种只放图, 屏幕上没有字
 CARD_SLOTS = ("开头", "结尾")
 
@@ -47,8 +47,7 @@ def to_line(row, where, problems):
         problems.append(f'{where}: "类型"填了不认识的"{kind}", 当作普通台词')
         kind = ""
     zh, en = row.get("中文", ""), row.get("英文", "")
-    if kind == "字卡":                       # 字卡里用 ｜ 表示换行
-        zh, en = zh.replace("｜", "\n"), en.replace("｜", "\n")
+    zh, en = zh.replace("｜", "\n"), en.replace("｜", "\n")     # ｜ 表示换行: 字卡分行, 两个人同时说的话一人一行
     if kind == "整帧":                       # 整帧的字就在图里 (骰子板之类); 表里的"中文"只是抄录, 不显示
         zh = en = ""
     if not zh and kind not in NO_TEXT:       # 中文留空 = 这一行不演 (只放图的两种本来就没有字, 除外)
