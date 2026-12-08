@@ -26,30 +26,30 @@ class Layout(unittest.TestCase):
             fields, rows = common.read_table(table)
             name = os.path.basename(table)
             self.assertEqual(fields[0], "集", name)
-            for row in rows:
-                where = f"{name} 序号 {row['序号']}"
+            for row in common.number_lines(rows):
+                where = f"{name} 第 {row['行']} 行"
                 if row["原话"]:
                     self.assertRegex(row["原话"], f"^{common.PART.pattern}$", where)
                 if row["图片"]:
                     self.assertRegex(row["图片"], f"^{common.FRAME.pattern}$", where)
 
     def test_script_tables_share_one_shape(self):
-        """各集的台词表: 列都一样, 就是 merge_script 起表时的那些; "集"和文件名对得上; "序号"不重复、从小到大"""
+        """各集的台词表: 列都一样, 就是 merge_script 起表时的那些; "集"和文件名对得上"""
         for table in sorted(glob.glob(common.path("script", "ep[0-9][0-9].csv"))):
             fields, rows = common.read_table(table)
             name = os.path.basename(table)
             self.assertEqual(fields, merge_script.COLUMNS, name)
             self.assertEqual({row["集"] for row in rows}, {str(int(name[2:4]))}, name)
-            numbers = [int(row["序号"]) for row in rows]
-            self.assertEqual(numbers, sorted(set(numbers)), name)
 
     def test_export_finds_nothing_wrong(self):
         """真的台词表逐行过一遍导出: 不该有它会报的问题 (不认识的类型、"时长"填得不对、缺图)"""
         problems = []
         for table in sorted(glob.glob(common.path("script", "ep[0-9][0-9].csv"))):
             name = os.path.basename(table)
-            for row in export_json.read_rows(table):
-                export_json.to_line(row, f"{name} 序号 {row['序号']}", problems)
+            for row in common.number_lines(export_json.read_rows(table)):
+                export_json.to_line(row, f"{name} 第 {row['行']} 行", problems)
+                if common.run_problem(row):
+                    problems.append(f"{name} 第 {row['行']} 行: {common.run_problem(row)}")
         self.assertEqual(problems, [])
 
     def test_every_image_knows_where_it_came_from(self):
@@ -57,10 +57,10 @@ class Layout(unittest.TestCase):
         "原话"就是图片名里的那一话; 手工补的行 (没有"原序号") "起""止"都填了, 而且起不晚于止"""
         for table in sorted(glob.glob(common.path("script", "ep[0-9][0-9].csv"))):
             name = os.path.basename(table)
-            for row in common.read_table(table)[1]:
+            for row in common.number_lines(common.read_table(table)[1]):
                 if not row["图片"]:
                     continue
-                where = f"{name} 序号 {row['序号']}"
+                where = f"{name} 第 {row['行']} 行"
                 self.assertEqual(row["原话"], common.FRAME.fullmatch(row["图片"]).group(1), where)
                 if not row["原序号"]:
                     self.assertTrue(row["起"] and row["止"], where)

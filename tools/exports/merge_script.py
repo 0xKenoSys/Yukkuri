@@ -5,7 +5,7 @@
     python3 tools/exports/merge_script.py 2 p04-1:75-131 p04-1:137-217 p04-2:53-200
         -> script/ep02.csv  (第 2 集 = 第 4 话 P1 的 75-131、137-217, 接 P2 的 53-200)
 
-序号从 1 重编. 末尾几列 (原话 / 原序号 / 起 / 止 / 字色) 记着每句的出处, 供日后查对、补图、补音频.
+表里不另编序号: 指认某一行, 用它在文件里的行号. 末尾几列 (原话 / 原序号 / 起 / 止 / 字色) 记着每句的出处, 供日后查对、补图、补音频.
 只用来起头: 目标表已经存在时不会动它 —— 表里手工删改的东西, 重拼一次就全没了.
 要截图的话先跑 tools/frames/grab_frames.py, 这里会把 OCR 表里的"图片"列一并带过来.
 """
@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
 
-COLUMNS = ["集", "序号", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "时长", "原话", "原序号", "起", "止", "字色"]
+COLUMNS = ["集", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "时长", "原话", "原序号", "起", "止", "字色", "帧"]
 
 
 def merge(ep_number, specs):
@@ -31,12 +31,12 @@ def merge(ep_number, specs):
             number = int(row["序号"])
             if first <= number <= last:
                 out_rows.append({
-                    "集": ep_number, "序号": len(out_rows) + 1, "类型": "",
+                    "集": ep_number, "类型": "",
                     "层": row.get("层", ""), "说话人": row.get("说话人", ""),
                     "中文": row.get("中文", ""), "英文": row.get("英文", ""),
                     "图片": row.get("图片", ""), "音频": row.get("音频", ""), "时长": "",
                     "原话": part, "原序号": number,
-                    "起": row.get("起", ""), "止": row.get("止", ""), "字色": row.get("字色", ""),
+                    "起": row.get("起", ""), "止": row.get("止", ""), "字色": row.get("字色", ""), "帧": "",
                 })
     return out_rows
 

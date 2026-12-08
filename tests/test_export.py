@@ -8,12 +8,12 @@ import unittest
 import helper
 import export_json
 
-COLS = ["集", "序号", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "原话", "原序号", "起", "止", "字色"]
+COLS = ["集", "类型", "层", "说话人", "中文", "英文", "图片", "音频", "原话", "原序号", "起", "止", "字色"]
 
 
 def row(text, image="", kind=""):
     """一行台词表, 只填测试关心的几格."""
-    return ["1", "1", kind, "", "", text, "", image, "", "p01", "", "", "", ""]
+    return ["1", kind, "", "", text, "", image, "", "p01", "", "", "", ""]
 
 
 class ToLine(unittest.TestCase):
@@ -69,6 +69,33 @@ class ToLine(unittest.TestCase):
                          {"zh": "你好", "en": "hi", "img": "x.webp", "layer": "故事", "who": "妖梦"})
 
 
+class Runs(unittest.TestCase):
+    """哪几句是一段连续帧: 导出时标在 "run" 上"""
+
+    def marks(self, lines, groups):
+        export_json.mark_runs(lines, groups)
+        return [line.get("run") for line in lines]
+
+    def test_hand_made_frames(self):
+        # 手工一帧一行写的: "帧"填"连"的行, 挨在一起的是一段. 只认这个字, 不看类型和"时长"
+        lines = [{"zh": "话"}, {"zh": "", "type": "still", "ms": 120}, {"zh": "", "type": "full", "ms": 650},
+                 {"zh": "", "type": "still"}, {"zh": "", "type": "still", "ms": 120}, {"zh": "", "type": "still", "ms": 150}]
+        self.assertEqual(self.marks(lines, [None, "连", "连", None, None, "连"]), [None, 1, 1, None, None, 2])
+
+    def test_which_rows_are_in_a_run(self):
+        self.assertEqual(export_json.group_of({"帧": "", "段": "12"}), "12")          # 展开来的
+        self.assertEqual(export_json.group_of({"类型": "画面", "帧": "连"}), "连")    # 手工写的
+        self.assertIsNone(export_json.group_of({"类型": "画面", "帧": "", "时长": "120"}))
+        self.assertIsNone(export_json.group_of({"类型": "字卡", "帧": "连"}))         # 填得不对的不算
+
+    def test_unfolded_frames(self):
+        # 表里一行"帧"展开来的: 整行是一段, 带台词的第一帧也在内, "时长"多长都算; 两段挨着分得开
+        lines = [{"zh": "话"}, {"zh": "甲", "ms": 200}, {"zh": "甲", "type": "cont", "ms": 2000},
+                 {"zh": "乙", "ms": 200}, {"zh": "乙", "type": "cont", "ms": 200},
+                 {"zh": "", "type": "still", "ms": 120}, {"zh": "话"}]
+        self.assertEqual(self.marks(lines, [None, "3", "3", "4", "4", "连", None]), [None, 1, 1, 2, 2, 3, None])
+
+
 class WholeExport(helper.TempRepo):
     """在一个临时小仓库里从头导出一遍"""
 
@@ -114,6 +141,27 @@ class WholeExport(helper.TempRepo):
             html = f.read()
         self.assertRegex(html, r'href="style\.css\?v=[0-9a-f]{8}"')
         self.assertRegex(html, r'src="player\.js\?v=[0-9a-f]{8}"')
+
+    def test_run_is_unfolded(self):
+        cols = COLS + ["时长", "帧"]
+        self.table("script/ep02.csv", cols, [
+            row("前一句", "p01_0002.webp") + ["", ""],
+            ["2", "", "", "", "边走边说", "", "p01_0003a.webp", "", "p01", "", "00:00:05.000", "00:00:05.000", "", "400", "3/200/150"],
+            ["2", "画面", "", "", "", "", "p01_0003b.webp", "", "p01", "", "00:00:06.000", "00:00:06.000", "", "", "两帧"],
+        ])
+        for name in ("p01_0003a.webp", "p01_0003a_02.webp", "p01_0003a_03.webp", "p01_0003b.webp"):
+            self.put("frames/p01/" + name, b"image")
+        problems = self.export()
+        self.assertEqual(len(problems), 1)              # "帧"填得不对的那一行: 报出来, 当普通的一行演
+        self.assertIn("第 4 行", problems[0])       # 表头是第 1 行, 所以表里的第三句是第 4 行
+        self.assertEqual(self.data("ep02.json")["lines"], [
+            {"zh": "前一句", "img": "p01_0002.webp"},
+            {"zh": "边走边说", "img": "p01_0003a.webp", "ms": 150, "run": 1},
+            {"zh": "边走边说", "type": "cont", "img": "p01_0003a_02.webp", "ms": 150, "run": 1},
+            {"zh": "边走边说", "type": "cont", "img": "p01_0003a_03.webp", "ms": 400, "run": 1},
+            {"zh": "", "type": "still", "img": "p01_0003b.webp"},
+            {"zh": "完", "type": "card"}])
+        self.assertIn("p01_0003a_03.webp", os.listdir(os.path.join(self.root, "dist", "img")))
 
     def test_missing_frame_is_reported(self):
         os.remove(os.path.join(self.root, "frames", "p01", "p01_0002.webp"))

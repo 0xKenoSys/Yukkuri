@@ -41,31 +41,42 @@ def png(rgb, width=640, height=480):
             + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
 
 
-def line(text="", image="", kind="", ms=""):
-    """台词表里的一行, 只填测试关心的几格."""
+def line(text="", image="", kind="", ms="", frames=""):
+    """台词表里的一行, 只填测试关心的几格. frames 是"帧"一格 (连续帧); 填了它, 出处那几格也得填上."""
     cells = dict.fromkeys(merge_script.COLUMNS, "")
-    cells.update(类型=kind, 中文=text, 图片=image, 时长=ms)
+    cells.update(类型=kind, 中文=text, 图片=image, 时长=ms, 帧=frames)
+    if frames:
+        cells.update(原话=image[:3], 起="00:00:01.000", 止="00:00:01.000")
     return cells
 
 
 # 第一集导出来是 8 句 (最前面多一张开头的字卡, 中文留空的那一行不演), 下面各条测试里说的"第几句"都照这个数:
-#   1 字卡   2 第一句   3 啊恰—   4 啊恰—   5 画面   6 整帧   7 画面 (时长 120)   8 第一集最后一句
+#   1 字卡   2 第一句   3 啊恰—   4 啊恰—   5 画面   6 整帧   7 画面 (时长 120, 连续帧)   8 第一集最后一句
 EP01 = [
     line("第一句", "p01_0001.webp"),
     line("啊恰—", "p01_0001.webp"),
     line("啊恰—", "p01_0003.webp"),                    # 字和上一句一模一样
     line("", "p01_0003a.webp", kind="画面"),
     line("板上的字", "p01_0005.webp", kind="整帧"),
-    line("", "p01_0005a.webp", kind="画面", ms="120"),
+    line("", "p01_0005a.webp", kind="画面", ms="120", frames="连"),     # 手工一帧一行写的连续帧 (这里只有一帧)
     line("", "p01_0006.webp"),                         # 中文留空: 不演
     line("第一集最后一句", "p01_0007.webp"),
 ]
-# 第二集导出来是 5 句:   1 第二集第一句   2 整帧   3 整帧   4 第二集最后一句   5 字卡 (结尾)
+# 第二集导出来是 4 句:   1 第二集第一句   2 整帧   3 整帧   4 第二集最后一句
 EP02 = [
     line("第二集第一句", "p02_0001.webp"),
     line("板一", "p02_0002.webp", kind="整帧"),
     line("板二", "p02_0003.webp", kind="整帧"),        # 两块板挨着
     line("第二集最后一句", "p02_0003.webp"),
+]
+# 第三集导出来是 8 句. 表里只有四行, 中间两行各是一段连续帧 ("帧"一格填了的), 导出时展开:
+#   1 前一句   2 3 4 边走边说 (带台词的一段, 三帧; 最后一帧多停一会儿)   5 6 画面 (紧挨着的另一段, 两帧)
+#   7 后一句   8 字卡 (结尾)
+EP03 = [
+    line("前一句", "p03_0001.webp"),
+    line("边走边说", "p03_0002a.webp", ms="300", frames="3/100/100"),
+    line("", "p03_0004a.webp", kind="画面", frames="2/100/100"),
+    line("后一句", "p03_0005.webp"),
 ]
 CARDS = [["开头", "片名｜精剪版", ""], ["结尾", "完", ""]]
 
@@ -78,8 +89,8 @@ def build_site(root):
         with open(file, "wb") as f:
             f.write(data)
 
-    for ep, rows in (("ep01", EP01), ("ep02", EP02)):
-        for n, row in enumerate(rows):
+    for ep, rows in (("ep01", EP01), ("ep02", EP02), ("ep03", EP03)):
+        for n, row in enumerate(common.unfold(rows)):          # 连续帧: 每一帧都要有图
             if row["图片"]:
                 put(os.path.join("frames", row["图片"][:3], row["图片"]), png((40 * n % 256, 90, 160)))
         os.makedirs(os.path.join(root, "script"), exist_ok=True)
@@ -293,10 +304,10 @@ class Player(unittest.TestCase):
         held = []
         self.page.route("**/img/p02_0003.webp", lambda route: held.append(route))
         try:
-            self.open("#ep02-2", "2 / 5")
+            self.open("#ep02-2", "2 / 4")
             self.until(lambda: self.has("full"), "前一块没有露出来")
             self.tap("右")
-            self.assertEqual(self.count(), "3 / 5")
+            self.assertEqual(self.count(), "3 / 4")
             time.sleep(0.2)
             self.assertTrue(self.has("full"))
             self.assertAlmostEqual(self.stage_shape(), 0.75, places=2)
@@ -327,7 +338,7 @@ class Player(unittest.TestCase):
         self.assertEqual(self.count(), "8 / 8")
 
     def test_taps_step_over_a_run_of_frames(self):
-        """连续帧 (只放图、"时长"很短的行) 手点的时候当成一整段:
+        """连续帧 (这里是手工一帧一行写的那种: "帧"一格填"连"的行) 手点的时候当成一整段:
         刚看完往回点, 从头重放; 正放着往回点, 整段退过去; 正放着往后点, 剩下的跳过"""
         self.open("#8", "8 / 8")
         self.tap("左")                                         # 第 7 句是 120 毫秒的一帧: 回到这一段的开头重放
@@ -353,6 +364,55 @@ class Player(unittest.TestCase):
         self.assertEqual(self.count(), "7 / 8")
         self.tap("左")
         self.assertEqual(self.count(), "6 / 8")
+
+    def test_run_with_words_plays_through(self):
+        """带台词的连续帧 (表里一行, "帧"一格填了): 字从头到尾留着不灭, 底下的图一帧一帧换;
+        每帧停"帧"里写的毫秒数, 最后一帧停表里"时长"填的"""
+        self.open("#ep03-2", "2 / 8")
+        self.assertEqual(self.text(), "边走边说")
+        self.until(lambda: self.image() == "p03_0002a.webp", "第一帧的图没有出来")
+        self.wait(100)
+        self.assertEqual((self.count(), self.text()), ("3 / 8", "边走边说"))   # 换了一帧, 字没有灭
+        self.until(lambda: self.image() == "p03_0002a_02.webp", "第二帧的图没有换上来")
+        self.wait(100)
+        self.assertEqual((self.count(), self.text()), ("4 / 8", "边走边说"))
+        self.wait(299)                                         # 最后一帧: 300 毫秒
+        self.assertEqual(self.count(), "4 / 8")
+        self.wait(1)
+        self.assertEqual((self.count(), self.text()), ("5 / 8", ""))           # 接着是另一段, 只放图
+        self.wait(200)
+        self.assertEqual((self.count(), self.text()), ("7 / 8", "后一句"))
+
+    def test_taps_around_two_runs_side_by_side(self):
+        """两段连续帧挨着 (2-4 带台词, 5-6 只放图), 手点的时候各算各的一段"""
+        self.open("#ep03-7", "7 / 8")
+        self.tap("左")                                         # 刚看完后一段: 从它的头一帧重放
+        self.assertEqual(self.count(), "5 / 8")
+        self.tap("左")                                         # 正放着: 退过这一段. 前面挨着的是另一段, 从那一段的头放起
+        self.assertEqual((self.count(), self.text()), ("2 / 8", "边走边说"))
+        self.wait(100)
+        self.assertEqual(self.count(), "3 / 8")
+        self.tap("左")                                         # 正放着带台词的一段 (不管在第几帧): 落到它前面那一句
+        self.assertEqual((self.count(), self.text()), ("1 / 8", "前一句"))
+        self.tap("右")                                         # 从前一句点进来: 走到头一帧, 照常放
+        self.assertEqual(self.count(), "2 / 8")
+        self.tap("右")                                         # 正放着: 这一段剩下的跳过, 落到后一段的头一帧
+        self.assertEqual(self.count(), "5 / 8")
+        self.tap("右")
+        self.assertEqual((self.count(), self.text()), ("7 / 8", "后一句"))
+
+    def test_paused_taps_inside_a_run_with_words(self):
+        """暂停着的时候, 带台词的一段也是一帧一帧走"""
+        self.open("#ep03-4", "4 / 8")
+        self.tap("中")
+        self.tap("左")
+        self.assertEqual((self.count(), self.text()), ("3 / 8", "边走边说"))
+        self.tap("左")
+        self.assertEqual(self.count(), "2 / 8")
+        self.tap("右")
+        self.tap("右")
+        self.tap("右")
+        self.assertEqual(self.count(), "5 / 8")
 
     def test_pause(self):
         self.open("#2", "2 / 8")
@@ -391,14 +451,14 @@ class Player(unittest.TestCase):
         self.open("#2", "2 / 8")
         self.page.click("#tocBtn")
         self.assertTrue(self.page.is_visible("#toc"))
-        self.assertEqual(self.page.locator("#toc button").all_text_contents(), ["第 1 集", "第 2 集"])
+        self.assertEqual(self.page.locator("#toc button").all_text_contents(), ["第 1 集", "第 2 集", "第 3 集"])
         self.wait(60_000)                                      # 目录开着的时候不往下走
         self.assertEqual(self.count(), "2 / 8")
         self.page.keyboard.press("Escape")
         self.assertFalse(self.page.is_visible("#toc"))
         self.page.click("#tocBtn")
         self.page.click("#toc button:nth-child(2)")
-        self.until(lambda: self.count() == "1 / 5", "没有换到第二集")
+        self.until(lambda: self.count() == "1 / 4", "没有换到第二集")
         self.assertFalse(self.page.is_visible("#toc"))
         self.assertEqual(self.text(), "第二集第一句")
         self.assertEqual(self.page.text_content("#tocBtn"), "第 2 集")
@@ -406,26 +466,26 @@ class Player(unittest.TestCase):
     def test_next_episode_follows(self):
         self.open("#8", "8 / 8")
         self.wait(600 + 7 * 90)
-        self.until(lambda: self.count() == "1 / 5", "第一集演完没有接第二集")
+        self.until(lambda: self.count() == "1 / 4", "第一集演完没有接第二集")
         self.assertEqual(self.text(), "第二集第一句")
         self.tap("左")                                         # 退回上一集的最后一句
         self.until(lambda: self.count() == "8 / 8", "没有退回第一集")
 
     def test_stops_at_the_end_and_starts_over(self):
-        self.open("#ep02-5", "5 / 5")
+        self.open("#ep03-8", "8 / 8")
         self.assertEqual(self.text(), "完")
         self.assertTrue(self.has("card"))
         self.wait(60_000)                                      # 整部的最后一句: 停在这里
-        self.assertEqual(self.count(), "5 / 5")
+        self.assertEqual(self.count(), "8 / 8")
         self.tap("中")                                         # 再点一下, 从头来
         self.until(lambda: self.count() == "1 / 8", "没有回到开头")
         self.assertEqual(self.page.text_content("#tocBtn"), "第 1 集")
 
     def test_remembers_where_you_were(self):
-        self.open("#ep02-4", "4 / 5")
+        self.open("#ep02-4", "4 / 4")
         self.page.click("#speed")
         self.page.goto("about:blank")
-        self.open(at="4 / 5")                                  # 地址里什么都不写: 回到上次那一集的那一句
+        self.open(at="4 / 4")                                  # 地址里什么都不写: 回到上次那一集的那一句
         self.assertEqual(self.text(), "第二集最后一句")
         self.assertEqual(self.page.text_content("#speed"), "1.5×")
 

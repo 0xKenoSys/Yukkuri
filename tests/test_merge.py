@@ -20,7 +20,6 @@ class Merge(helper.TempRepo):
     def test_pick_and_join(self):
         rows = merge_script.merge(2, ["p01:2-3", "p02-1:1"])
         self.assertEqual([r["中文"] for r in rows], ["第一话第2句", "第一话第3句", "第二话第1句"])
-        self.assertEqual([r["序号"] for r in rows], [1, 2, 3])                 # 序号从 1 重编
         self.assertEqual([r["原话"] for r in rows], ["p01", "p01", "p02-1"])   # 出处记下来
         self.assertEqual([r["原序号"] for r in rows], [2, 3, 1])
         self.assertEqual(rows[0]["图片"], "p01_0002.webp")                      # 截图的文件名带过来

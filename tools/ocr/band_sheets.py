@@ -4,7 +4,7 @@
 用法:
     python3 tools/ocr/band_sheets.py 1        # script/ep01.csv -> raw/ocr/_sheets/ep01_s01.jpg, s02 ...
 
-八句一张, 每条左边标着表里的序号. 校对时拿图里的字和表里的"中文"一句句对
+八句一张, 每条左边标着这一句在表里的行号 (表头是第 1 行). 校对时拿图里的字和表里的"中文"一句句对
 (标准见 docs/字幕校对标准.md). 拼图只是临时的, 不进版本控制, 对完可以删.
 """
 import os
@@ -27,6 +27,7 @@ def main():
     outdir = common.path("raw", "ocr", "_sheets")
     os.makedirs(outdir, exist_ok=True)
     _, rows = common.read_table(common.script_path(ep))
+    common.number_lines(rows)                    # 拼图左边标的数是这一行在表里的行号 (表头是第 1 行)
     rows = [r for r in rows if r["原话"] and r["起"] and r["类型"] != "画面"]
 
     videos, strips = {}, []
@@ -38,12 +39,12 @@ def main():
         videos[part].set(cv2.CAP_PROP_POS_MSEC, (start + (end - start) * 0.6) * 1000)   # 取靠后一点, 避开淡入
         ok, frame = videos[part].read()
         if not ok:
-            print(f"序号 {r['序号']}: 读不到帧", file=sys.stderr)
+            print(f"第 {r['行']} 行: 读不到帧", file=sys.stderr)
             continue
         band = frame[int(frame.shape[0] * BAND):]
         band = cv2.resize(band, None, fx=1.6, fy=1.6, interpolation=cv2.INTER_CUBIC)
         label = np.full((band.shape[0], 60, 3), 255, np.uint8)
-        cv2.putText(label, r["序号"], (4, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 200), 2)
+        cv2.putText(label, r["行"], (4, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 200), 2)
         strips.append(np.hstack([label, band]))
 
     width = max(s.shape[1] for s in strips)

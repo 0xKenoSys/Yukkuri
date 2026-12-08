@@ -21,6 +21,10 @@ class Names(unittest.TestCase):
     def test_frame_name_and_path(self):
         self.assertEqual(common.frame_name("p04-1", 75), "p04-1_0075.webp")
         self.assertEqual(common.frame_name("p04-1", 122, "a"), "p04-1_0122a.webp")
+        for name in ("p04-1_0122a.webp", "p04-1_0122ab.webp"):       # 手工补的: 一两个字母. 一处补的图多过 26 张, 用两个字母
+            self.assertTrue(common.frame_path(name).endswith(os.path.join("frames", "p04-1", name)))
+        with self.assertRaises(SystemExit):
+            common.frame_path("p04-1_0122abc.webp")
         self.assertTrue(common.frame_path("p04-1_0122a.webp").endswith(os.path.join("frames", "p04-1", "p04-1_0122a.webp")))
         with self.assertRaises(SystemExit):
             common.frame_path("ep03_0029.webp")
@@ -29,8 +33,66 @@ class Names(unittest.TestCase):
         for name in ("p06_0023_loop.webp", "p06_0022a_loop.webp", "p06_0236_loop6.webp"):   # 动图: 末尾带 _loop, 后面可以跟帧数
             self.assertTrue(common.is_loop(name), name)
             self.assertTrue(common.frame_path(name).endswith(os.path.join("frames", "p06", name)))
-        for name in ("p06_0023.webp", "p06_0022a.webp", "p06_0023_loop.png", "随便.webp"):
+        for name in ("p06_0023.webp", "p06_0022a.webp", "p06_0023_loop.png", "随便.webp", "p06_0126a_02.webp"):
             self.assertFalse(common.is_loop(name), name)
+
+
+class Runs(unittest.TestCase):
+    """连续帧: 表里一行 ("帧"一格填了), 展开成一帧一行"""
+
+    def row(self, **cells):
+        base = {"类型": "", "中文": "边走边说", "图片": "p06_0126a.webp", "时长": "", "原话": "p06",
+                "原序号": "126", "起": "00:09:38.250", "止": "00:09:38.250", "帧": "3/200/150"}
+        return {**base, **cells}
+
+    def test_frame_names(self):
+        self.assertEqual(common.run_frame_name("p06_0126a.webp", 0), "p06_0126a.webp")
+        self.assertEqual(common.run_frame_name("p06_0126a.webp", 1), "p06_0126a_02.webp")
+        self.assertEqual(common.run_frame_name("p06_0126a.webp", 20), "p06_0126a_21.webp")
+        self.assertTrue(common.frame_path("p06_0126a_21.webp").endswith(os.path.join("frames", "p06", "p06_0126a_21.webp")))
+
+    def test_unfold_a_line_with_words(self):
+        plain = {"中文": "前一句", "图片": "p06_0125.webp", "帧": ""}
+        rows = [plain, self.row(时长="400")]
+        out = common.unfold(rows)
+        self.assertIs(out[0], plain)                                # 没填"帧"的行原样
+        self.assertEqual([r["图片"] for r in out[1:]], ["p06_0126a.webp", "p06_0126a_02.webp", "p06_0126a_03.webp"])
+        self.assertEqual([r["起"] for r in out[1:]], ["00:09:38.250", "00:09:38.450", "00:09:38.650"])
+        self.assertEqual([r["止"] for r in out[1:]], [r["起"] for r in out[1:]])
+        self.assertEqual([r["时长"] for r in out[1:]], ["150", "150", "400"])     # 最后一帧照表里的"时长"
+        self.assertEqual([r["类型"] for r in out[1:]], ["", "续", "续"])          # 带台词的: 往后的帧是"续"
+        self.assertEqual([r["中文"] for r in out[1:]], ["边走边说"] * 3)
+        self.assertEqual([r["原序号"] for r in out[1:]], ["126", "", ""])
+        self.assertEqual(len({r["段"] for r in out[1:]}), 1)                      # 同一行展开来的, 记号相同
+        self.assertNotIn("段", out[0])
+        self.assertEqual(rows[1]["帧"], "3/200/150")                # 原来的行没有被改
+
+    def test_unfold_stills(self):
+        for kind in ("画面", "整帧"):
+            out = common.unfold([self.row(类型=kind, 中文="", 原序号="")])
+            self.assertEqual([r["类型"] for r in out], [kind] * 3)                # 只放图的: 每一帧都还是只放图
+            self.assertEqual([r["时长"] for r in out], ["150"] * 3)               # "时长"没填: 最后一帧和别的帧一样
+
+    def test_two_runs_get_different_marks(self):
+        out = common.unfold([self.row(), self.row(图片="p06_0127a.webp")])
+        self.assertEqual(len({r["段"] for r in out}), 2)
+
+    def test_what_counts_as_wrong(self):
+        self.assertIsNone(common.run_problem(self.row()))
+        self.assertIsNone(common.run_problem(self.row(帧="")))
+        self.assertIsNone(common.run_problem(self.row(图片="p06_0126ab.webp")))          # 两个字母的名字也行
+        hand = self.row(类型="画面", 帧="连", 图片="p06_0188.webp", 止="00:09:40.000")   # 手工一帧一行写的: 填"连", 别的不管
+        self.assertIsNone(common.run_problem(hand))
+        self.assertEqual(common.unfold([hand]), [hand])                                  # 本来就是一帧一行, 不展开
+        self.assertIsNotNone(common.run_problem(self.row(类型="字卡", 帧="连")))
+        for cells in (dict(帧="三帧"), dict(帧="3/200"), dict(帧="1/200/150"), dict(帧="100/200/150"), dict(帧="3/0/150"),
+                      dict(类型="字卡"),
+                      dict(图片="p06_0126.webp"),                   # 不带字母: 那是按 OCR 表截的图, 出处另有规矩
+                      dict(图片="p06_0126a_loop.webp"), dict(图片="p06_0126a_02.webp"), dict(图片=""),
+                      dict(止="00:09:42.000"), dict(起="", 止=""), dict(原话="")):
+            row = self.row(**cells)
+            self.assertIsNotNone(common.run_problem(row), cells)
+            self.assertEqual(common.unfold([row]), [row], cells)    # 填得不对的不展开
 
 
 class Time(unittest.TestCase):

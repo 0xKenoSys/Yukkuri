@@ -12,6 +12,7 @@
     player/           -> dist/                  播放器文件, 地址挂上内容指纹
 
 表里各列怎么填、填了之后播放器怎么表现, 见 README.md 的"台词表的约定".
+连续帧 (一个动作拆出来的几十帧) 在表里可以只写一行, 这里展开; 哪几句是一段也在这里标好 (mark_runs).
 """
 import glob
 import hashlib
@@ -25,7 +26,7 @@ import common
 
 # 表里"类型"一列的写法 -> JSON 里 type 的值. 播放器只认右边这几个.
 TYPES = {"": None, "字卡": "card", "画面": "still", "整帧": "full", "续": "cont"}
-NO_TEXT = ("画面", "整帧")               # 这两种只放图, 屏幕上没有字
+NO_TEXT = common.STILL_KINDS             # 这两种只放图, 屏幕上没有字
 CARD_SLOTS = ("开头", "结尾")
 
 
@@ -74,6 +75,31 @@ def to_line(row, where, problems):
     if row.get("说话人"):
         line["who"] = row["说话人"]
     return line
+
+
+def group_of(row):
+    """这一行 (已经过了 unfold) 在哪一段连续帧里: 返回那一段的记号; 不在段里返回 None. 记号怎么用见 mark_runs."""
+    if row.get("段"):                                            # "帧"填了三个数的行展开来的
+        return row["段"]
+    if row.get("帧") == common.ONE_OF_RUN and not common.run_problem(row):
+        return common.ONE_OF_RUN                                 # 手工一帧一行写的
+    return None
+
+
+def mark_runs(lines, groups):
+    """给连续帧标上是哪一段: 同一段的句子, "run" 填同一个数 (这一集里从 1 数起); 不在段里的不填.
+    播放器靠它知道读者手点左右时哪几句要当成一整段跳 —— 它自己不猜.
+    lines 是这一集的句子; groups[k] 是第 k 句的记号: 挨着的、记号相同的句子是一段, None 是不在段里. 记号有两种:
+        表里一行"帧"填了三个数的      那一行展开出来的所有帧同一个记号 (unfold 给的), 带台词的第一帧也在内
+        手工一帧一行写、"帧"填"连"的   记号就是"连": 挨在一起的"连"是一段
+    两段挨着也分得开, 只要其中一段是展开来的."""
+    number, last = 0, None
+    for line, group in zip(lines, groups):
+        if group is not None:
+            if group != last:
+                number += 1
+            line["run"] = number
+        last = group
 
 
 def load_cards(problems):
@@ -156,11 +182,18 @@ def export_all():
     episodes, used_images = [], set()
     for k, table in enumerate(tables):
         ep = os.path.basename(table)[:-len(".csv")]                 # ep01
-        lines = []
-        for row in read_rows(table):
-            line = to_line(row, f"{ep} 序号 {row.get('序号')}", problems)
+        lines, groups = [], []
+        rows = common.number_lines(read_rows(table))
+        for row in rows:
+            wrong = common.run_problem(row)
+            if wrong:
+                problems.append(f"{ep} 第 {row['行']} 行: {wrong}; 这一行没有当成连续帧")
+        for row in common.unfold(rows):          # "帧"填了三个数的行在这里展开成一帧一行
+            line = to_line(row, f"{ep} 第 {row['行']} 行", problems)
             if line:
                 lines.append(line)
+                groups.append(group_of(row))
+        mark_runs(lines, groups)
         if k == 0:
             lines = cards["开头"] + lines
         if k == len(tables) - 1:

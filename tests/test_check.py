@@ -56,13 +56,24 @@ class WordList(unittest.TestCase):
 
 class CheckTable(helper.TempRepo):
     def test_cards_and_empty_rows_are_skipped(self):
-        self.table("script/ep01.csv", ["序号", "类型", "中文"], [
-            ["1", "字卡", "原作　某某"],        # 字卡里的全角空格是排版用的
-            ["2", "", ""],
-            ["3", "", "“有 空格”"],
+        self.table("script/ep01.csv", ["类型", "中文"], [
+            ["字卡", "原作　某某"],        # 字卡里的全角空格是排版用的
+            ["", ""],
+            ["", "“有 空格”"],
         ])
         result = check_script.check_table("ep01", WORDS)
-        self.assertEqual([number for number, _, _ in result], ["3"])
+        self.assertEqual([number for number, _, _ in result], ["4"])      # 报的是文件里的行号: 表头第 1 行, 这一句第 4 行
+
+    def test_run_cell_is_checked(self):
+        """连续帧的"帧"一格填得不对的也报, 只放图的行也查"""
+        self.table("script/ep01.csv", ["类型", "中文", "图片", "原话", "起", "止", "帧"], [
+            ["", "“边走边说”", "p01_0001a.webp", "p01", "00:00:10.000", "00:00:10.000", "3/200/150"],
+            ["画面", "", "p01_0002a.webp", "p01", "00:00:20.000", "00:00:20.000", "三帧"],
+            ["", "“起止不一样”", "p01_0003a.webp", "p01", "00:00:30.000", "00:00:31.000", "3/200/150"],
+            ["画面", "", "p01_0004a.webp", "p01", "00:00:40.000", "00:00:40.000", "连"],
+        ])
+        result = check_script.check_table("ep01", WORDS)
+        self.assertEqual([number for number, _, _ in result], ["3", "4"])
 
 
 if __name__ == "__main__":

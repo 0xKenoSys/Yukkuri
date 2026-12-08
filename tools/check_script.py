@@ -14,6 +14,8 @@
     5. 句尾挂着东西: 以引号 (或括号) 开头的句子, 收尾的引号外面还挂着几个字 (OCR 的残字多是这样);
        或者一句话以字母、数字结尾
 
+另外, 填了"帧"的行 (连续帧, 见 common.unfold), 那一格填得不对的也报.
+
 查出来的不一定是错 (比如台词本来就以英文结尾), 逐条看过即可.
 对照原片画面改字、判断删不删句, 这里查不了, 仍然照标准由人来做.
 """
@@ -88,16 +90,20 @@ def check_line(text, words):
 
 
 def check_table(ep, words):
-    """查一集 -> [(序号, 台词, 问题清单), ...], 只列有问题的行"""
+    """查一集 -> [(行号, 台词, 问题清单), ...], 只列有问题的行. 行号是这一行在文件里的第几行 (表头是第 1 行)"""
     _, rows = common.read_table(common.script_path(ep))
+    common.number_lines(rows)
     result = []
     for row in rows:
         text = (row.get("中文") or "").strip()
+        wrong = common.run_problem(row)          # "帧"一格: 什么类型的行都查
+        if wrong:
+            result.append((row["行"], text, [wrong]))
         if not text or row.get("类型") in ("字卡", "整帧"):
             continue
         found = check_line(text, words)
         if found:
-            result.append((row.get("序号", ""), text, found))
+            result.append((row["行"], text, found))
     return result
 
 
@@ -116,7 +122,7 @@ def main():
         total += len(result)
         print(f"{ep}: {len(result)} 行要看一眼" if result else f"{ep}: 没查出问题")
         for number, text, found in result:
-            print(f"  序号 {number}: {'; '.join(found)}")
+            print(f"  第 {number} 行: {'; '.join(found)}")
             print(f"      {text}")
     sys.exit(1 if total else 0)
 

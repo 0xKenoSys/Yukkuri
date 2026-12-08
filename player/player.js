@@ -11,10 +11,11 @@
 // 一句的 type: 没有 = 普通台词;  "card" = 黑底白字的字卡;  "still" = 没有台词、只放图的画面;
 //              "full" = 也是只放图, 但露出整帧, 连字幕带那一截 (骰子板之类, 字就在图里);
 //              "cont" = 接着上一句: 话还没说完, 画面换了. 字和上一句一样, 只换图, 字不灭.
+// 一句的 run: 有的话, 这一句是连续帧里的一帧 (一个动作拆出来的几十帧, 一帧只停一两百毫秒);
+//              挨着的、run 相同的几句是一段. 哪几句是一段由导出脚本定好, 这里只照着用 (见 stepNext / stepPrev).
 
 const LANG = 'zh';
 const SPEEDS = [0.75, 1, 1.5, 2];
-const RUN_MS = 700;                              // 只放图或者"续"的行, 表里"时长"不超过这么多毫秒的, 算连续帧里的一帧 (见 isFrame)
 const BLINK = 150;                               // 相邻两句的字一模一样时, 换句之间字先灭这么久 (毫秒)
 const AHEAD = 8;                                 // 往后先取几张图. 连点右侧时图跟得上, 靠的就是这个数; 一张约 30 KB
 const BUILD = window.BUILD || '';                // 内容指纹, 导出脚本写在 index.html 里; 挂在地址后面, 防旧缓存
@@ -175,39 +176,37 @@ function prev() {
   else if (cur > 0) openEpisode(cur - 1, -1);                          // 退回上一集的最后一句
 }
 
-// 第 k 句是不是连续帧里的一帧: 只放图 (画面 / 整帧) 或者"续", 表里"时长"填了, 而且很短.
-// 这种行是一个动作拆出来的, 一帧只停一两百毫秒.
-// "续"的那种: 一句话说着的时候画面一直在动 (人走近、头像往边上退), 字留着, 底下的图一帧一帧换.
-function isFrame(k) {
-  const line = lines[k];
-  return !!line && (line.type === 'still' || line.type === 'full' || line.type === 'cont') && line.ms > 0 && line.ms <= RUN_MS;
+// 第 k 句在不在一段连续帧里
+function inRun(k) {
+  return !!lines[k] && lines[k].run !== undefined;
 }
 
-// 读者亲手往后跳 (点右侧 / →). 正放着连续帧: 剩下的整段跳过, 落到它后面那一句.
-// 从前一句点进来不算 —— 那是走到这一段的第一帧, 动作照常放.
+// 第 k 句所在的那一段从哪一句开始; 不在段里的, 就是它自己
+function runStart(k) {
+  if (inRun(k)) while (k > 0 && lines[k - 1].run === lines[k].run) k--;
+  return k;
+}
+
+// 读者亲手往后跳 (点右侧 / →). 正放着连续帧: 这一段剩下的跳过, 落到它后面那一句.
 // 暂停着的时候不跳, 一帧一帧走, 好停下来细看.
 function stepNext() {
-  if (paused || !isFrame(i)) { next(); return; }
+  if (paused || !inRun(i)) { next(); return; }
   let k = i;
-  while (isFrame(k)) k++;
+  while (k < lines.length && lines[k].run === lines[i].run) k++;
   if (k < lines.length) go(k);
   else if (cur < episodes.length - 1) openEpisode(cur + 1, 0);
   else go(lines.length - 1);
 }
 
 // 读者亲手往回跳 (点左侧 / ←). 连续帧当成一整段:
-//   上一句是一段连续帧 (刚看完它): 回到这一段的第一帧, 从头再放一遍;
-//   正放着连续帧: 整段退过去, 落到这一段前面那一句.
-// 退到当中某一帧上是没有用的: 它只停一百来毫秒, 手还没点第二下, 就又自己走回来了.
+//   先找到"前面那一句": 正放着连续帧的话, 是这一段前面的那一句; 不然就是上一句.
+//   前面那一句要是也在一段连续帧里 (刚看完一段; 或者两段挨着): 从那一段的头一帧放起.
+// 退到一段当中的某一帧上是没有用的: 它只停一两百毫秒, 手还没点第二下, 就又自己走回来了.
 // 暂停着的时候不跳, 一帧一帧退.
 function stepPrev() {
   if (paused) { prev(); return; }
-  let k = i - 1;
-  while (k >= 0 && isFrame(k)) k--;                                    // k: 这一段前面那一句 (上一句不是连续帧的话, 就是上一句)
-  // 这一段要是"续"的帧, 带着字的那一句 (k) 是它的头一帧, 算在这一段里: 重放从它起, 退过去要再往前一句
-  if (k >= 0 && lines[k + 1].type === 'cont' && isFrame(k + 1)) k--;
-  if (!isFrame(i) && k < i - 1) go(k + 1);                             // 刚看完一段: 从它的第一帧重放
-  else if (k >= 0) go(k);
+  const k = runStart(i) - 1;                                           // 前面那一句
+  if (k >= 0) go(runStart(k));
   else if (cur > 0) openEpisode(cur - 1, -1);                          // 这一集开头就是连续帧 (或者本来就在第一句): 退回上一集
   else if (i > 0) go(0);
 }
