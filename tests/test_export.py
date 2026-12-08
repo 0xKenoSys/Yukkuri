@@ -4,6 +4,7 @@ import io
 import json
 import os
 import unittest
+from unittest import mock
 
 import helper
 import export_json
@@ -162,6 +163,21 @@ class WholeExport(helper.TempRepo):
             {"zh": "", "type": "still", "img": "p01_0003b.webp"},
             {"zh": "完", "type": "card"}])
         self.assertIn("p01_0003a_03.webp", os.listdir(os.path.join(self.root, "dist", "img")))
+
+    def test_unused_image_that_will_not_go_is_reported(self):
+        # dist/img 里用不上的图删不掉 (文件夹只读之类): 导出照样做完, 但要说出来, 不能当作删了
+        remove = os.remove
+
+        def stubborn(path):
+            if os.path.basename(path) == "old_unused.webp":
+                raise PermissionError(path)
+            remove(path)
+        with mock.patch.object(export_json.os, "remove", stubborn):
+            problems = self.export()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("old_unused.webp", problems[0])
+        self.assertIn("old_unused.webp", os.listdir(os.path.join(self.root, "dist", "img")))
+        self.assertEqual(self.data("index.json"), {"episodes": ["ep01", "ep02"]})
 
     def test_missing_frame_is_reported(self):
         os.remove(os.path.join(self.root, "frames", "p01", "p01_0002.webp"))

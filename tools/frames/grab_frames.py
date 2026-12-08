@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """截图
 
-四种用法:
+五种用法:
     python3 tools/frames/grab_frames.py p04-1 75-131,137-217
         按 OCR 表截: 第 4 话 P1, 表里这几段序号. 文件名写回 OCR 表的"图片"列.
     python3 tools/frames/grab_frames.py p03 --at 00:09:11 --name p03_0166a
@@ -10,8 +10,12 @@
         第 2 集的台词表里用到、frames/ 里却没有的图, 照表补截回来.
     python3 tools/frames/grab_frames.py --check 2
         第 2 集用到的图, 照表里记的出处重截一遍 (不存盘), 和 frames/ 里现有的比. 手工补过行之后跑一遍.
+    python3 tools/frames/grab_frames.py --unshare 2
+        第 2 集里和前面的句子共用一张图、画面其实不一样的行 (多是人物换了表情), 列出来. 加 --apply 才改表.
 
 按 OCR 表截: 每句取字幕显示区间的中点截一帧; 与上一张相比, 字幕带以上的画面没变, 就共用上一张.
+"没变"要过两关: 整幅平均差得少 (--threshold), 差得最大的那一小块也差得少 (--block). 只过头一关的话,
+人物只动了眼和嘴的会被当成没变 (--unshare 就是回头找这种的).
 图片存到 frames/<话>/<话>_<序号>.webp (序号 = 用到这张图的第一句).
 
 --at: 截出来之后, 在台词表里插一行, "图片"填这个文件名, "原话"填这一话, "起""止"填这个画面在原片里的
@@ -29,6 +33,8 @@
 
 连续帧 (台词表里填了"帧"的行): 一行管着一个动作的几十帧. --fill 和 --check 都先把它展开 (common.unfold),
 每一帧的文件名是第一帧的名字后面编号 (p06_0126a.webp, p06_0126a_02.webp, ...), 时间从"起"按"帧"里写的间隔往后推.
+各话帧率不一样 (p01-p06 每秒 20 帧, p07 起 24 帧), 间隔要合整数帧: 20 帧的填 50 的倍数, 24 帧的填 42、83、125、167、208 ...
+合整数帧的, 各帧按帧号取, 不会越推越偏; 合不成的 (24 帧的片子里填了 200), --check 会报.
 
 --check: 出处记得对不对, 靠它验. 取帧是把时间折成"第几帧"再去取的, 四舍五入; "起""止"的正中要是恰好落在
 两帧交界上, 取到前一帧还是后一帧就说不准, 画面在动的地方两帧不是一张图. 对不上的它会列出来, 连同偏了几帧:
@@ -44,6 +50,48 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import common
 import loop
+
+
+BLOCK = 16        # 比两幅画面时切成这么大的方块 (像素)
+LIMIT = 18.0      # 差得最大的那一块比这个少, 才当作同一画面 (--block 的默认值). 是量出来的: 前五集里共用着图的 175 句,
+                  # 各自那一帧和共用的图比 —— 画面没变的 14 以下 (压缩的噪点; 背景花的高一些); 旁白头像张嘴闭嘴 10 到 27;
+                  # 人物多了一滴汗、张开了嘴、淡入还没完 20 到 24; 换了表情、多了少了一个人 40 以上.
+                  # 定在 18: 小的表情变化不漏. 代价是头像张嘴闭嘴偶尔也算成"变了", 那几句各用各的图, 不碍事.
+_fps = {}         # 原片的路径 -> 每秒几帧; 问过一次就记着
+
+
+def fps_of(part):
+    """这一话每秒几帧. 原片不在这台机器上, 返回 None."""
+    file = common.video_path(part)
+    if file not in _fps:
+        fps = None
+        if os.path.exists(file):
+            cap = cv2.VideoCapture(file)
+            fps = cap.get(cv2.CAP_PROP_FPS) or None
+            cap.release()
+        _fps[file] = fps
+    return _fps[file]
+
+
+def picture(frame, band_top=common.BAND_TOP):
+    """一帧里字幕带以上的那一块, 转成灰度. 比两帧是不是同一画面, 只比这一块."""
+    return cv2.cvtColor(frame[: int(frame.shape[0] * band_top)], cv2.COLOR_BGR2GRAY).astype(np.int16)
+
+
+def most_changed(a, b):
+    """两幅画面 (picture 给的) 里差得最大的那一小块差多少 (那一块里平均每个像素).
+    整幅平均看不出小处的变化: 人物只动了眼和嘴, 摊到整幅上不到 1, 最大的那一块却差出几十. 多少算"变了"见 LIMIT."""
+    diff = np.abs(a - b).astype(np.float32)
+    rows, cols = diff.shape[0] // BLOCK, diff.shape[1] // BLOCK
+    if not rows or not cols:
+        return float(diff.mean())
+    return float(diff[: rows * BLOCK, : cols * BLOCK].reshape(rows, BLOCK, cols, BLOCK).mean(axis=(1, 3)).max())
+
+
+def recompress(frame, quality):
+    """照存图的压法压一遍再解开. 刚从原片取出来的帧要和 frames/ 里现成的图比, 先过这一道, 免得把压缩的噪点算成差别."""
+    _, data = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, quality])
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
 
 
 def parse_ranges(text):
@@ -91,8 +139,9 @@ def grab_one(part, at, name, quality):
     print(f"已截: {os.path.relpath(file, common.ROOT)}")
 
 
-def grab_by_table(part, ranges, band_top, threshold, quality, dry):
-    """按 OCR 表截选中的这几段, 画面没变的相邻几句共用一张."""
+def grab_by_table(part, ranges, band_top, threshold, block, quality, dry):
+    """按 OCR 表截选中的这几段, 画面没变的相邻几句共用一张.
+    没变 = 整幅平均差得少 (threshold), 而且差得最大的那一小块也差得少 (block)."""
     table = common.ocr_path(part)
     fields, rows = common.read_table(table)
     wanted = parse_ranges(ranges)
@@ -108,12 +157,12 @@ def grab_by_table(part, ranges, band_top, threshold, quality, dry):
         if frame is None:
             print(f"  序号 {number}: 读不到帧", file=sys.stderr)
             continue
-        height = frame.shape[0]
-        gray = cv2.cvtColor(frame[: int(height * band_top)], cv2.COLOR_BGR2GRAY).astype(np.int16)
+        gray = picture(frame, band_top)
         same = (
             last_gray is not None
             and last_number == number - 1
             and float(np.abs(gray - last_gray).mean()) < threshold
+            and most_changed(gray, last_gray) < block
         )
         if same:
             reused += 1
@@ -134,9 +183,9 @@ def grab_by_table(part, ranges, band_top, threshold, quality, dry):
 
 def sources(ep):
     """这一集用到的每张图 -> (话, 秒): 该回哪一话的哪个时间点去截. 出处不全的图对应 None.
-    只读表, 不碰视频."""
+    只读表; 对视频只问一句帧率 (连续帧的时间要落在整帧上, 见 common.unfold), 原片不在也照样算."""
     _, rows = common.read_table(common.script_path(ep))
-    rows = common.unfold(rows)                   # 填了"帧"的行展开成一帧一行: 每一帧各有各的文件名和时间
+    rows = common.unfold(rows, fps_of)           # 填了"帧"的行展开成一帧一行: 每一帧各有各的文件名和时间
     ocr = {}                                     # 话 -> {序号: OCR 表里的那一行}, 用到哪一话才读哪一话
     found = {}
     for row in rows:
@@ -202,9 +251,7 @@ def distance(have, frame, quality):
     所以认"是不是同一帧"不看这个数本身, 看前后几帧里有没有明显更像的 (见 clearly_better)."""
     if have is None or frame is None or have.shape != frame.shape:
         return None
-    _, data = cv2.imencode(".webp", frame, [cv2.IMWRITE_WEBP_QUALITY, quality])
-    again = cv2.imdecode(data, cv2.IMREAD_COLOR)
-    return float(np.abs(have.astype(np.int16) - again.astype(np.int16)).mean())
+    return float(np.abs(have.astype(np.int16) - recompress(frame, quality).astype(np.int16)).mean())
 
 
 def clearly_better(here, others):
@@ -219,7 +266,8 @@ def clearly_better(here, others):
 def check(ep, quality):
     """--check: 照 --fill 的规矩把这一集用到的每张图重截一遍 (不存盘), 和 frames/ 里现有的比.
     对不上, 就是表里记的出处和这张图不是同一帧: 哪天 frames/ 丢了, --fill 补回来的会是另一帧.
-    返回对不上的清单 (每条一句话)."""
+    连续帧的间隔合不成整数帧的行 (odd_steps) 也在这里一并报.
+    返回要看的清单 (每条一句话)."""
     caps = {}
     same, wrong = 0, []
     for name, source in sources(ep).items():
@@ -258,14 +306,103 @@ def check(ep, quality):
                          f"{'后' if k > 0 else '前'}面第 {abs(k)} 帧")
         else:
             same += 1
+    odd = odd_steps(ep)
     print(f"{ep}: {same} 张对得上, {len(wrong)} 张对不上")
-    for line in wrong:
+    for line in wrong + odd:
         print("  !", line)
-    return wrong
+    return wrong + odd
+
+
+def odd_steps(ep, ask=None):
+    """这一集里"帧"的间隔合不成整数帧的行 -> 每行一句话.
+    每秒 24 帧的片子里填了 200 毫秒, 合 4.8 帧: 取到的帧在原片里隔得忽远忽近 (5、5、4、5 ...), 动作看着一顿一顿.
+    ask: 话 -> 每秒几帧, 默认去问原片 (fps_of). 原片不在这台机器上的那几话问不到, 不报."""
+    ask = ask or fps_of
+    _, rows = common.read_table(common.script_path(ep))
+    found = []
+    for row in common.number_lines(rows):
+        m = common.RUN.fullmatch((row.get("帧") or "").strip())
+        if not m or common.run_problem(row):
+            continue
+        step, fps = int(m.group(2)), ask(row["原话"])
+        if fps and common.whole_frames(step, fps) is None:
+            near = max(1, round(step * fps / 1000))
+            found.append(f'第 {row["行"]} 行: "帧"里的间隔 {step} 毫秒合不成整数帧 ({row["原话"]} 每秒 {fps:g} 帧, '
+                         f'一帧 {1000 / fps:.1f} 毫秒), 取到的帧隔得忽远忽近. 隔 {near} 帧是 {round(near * 1000 / fps)} 毫秒')
+    return found
+
+
+def shared(row):
+    """这一行是不是和前面的句子共用着一张按表截的图. 是, 返回它自己那一帧该叫的名字; 不是, 返回 None.
+    认法: 要演的普通台词行, 有"原序号"; "图片"是按表截出来的那种名字 (不带字母, 不是动图), 名字里的序号比它自己的小."""
+    m = common.FRAME.fullmatch(row.get("图片") or "")
+    number = (row.get("原序号") or "").strip()
+    if not m or m.group(3) or m.group(4) or m.group(5) or not number.isdigit():
+        return None
+    if (row.get("类型") or "") or (row.get("帧") or "").strip() or not (row.get("中文") or "").strip():
+        return None
+    if m.group(1) != row.get("原话") or int(m.group(2)) >= int(number):
+        return None
+    return common.frame_name(m.group(1), number)
+
+
+def unshare(ep, band_top, block, quality, apply):
+    """--unshare: 这一集里和前面的句子共用一张图、画面其实不一样的行, 找出来; apply 为真才改表、存图.
+    按表截图时相邻几句画面没变就共用一张. 早先只看整幅平均, 人物换了表情 (只动了眼和嘴) 的也被并了进去.
+    这里把每一句自己的那一帧取出来 (出处同按表截图: OCR 表里这一句的中点), 和它现在用的图比差得最大的那一小块:
+        还是同一画面    不动
+        不一样          改用自己的图, 文件名由"原序号"得出 (p07_0145.webp); 后面几句画面和它一样的, 跟着用它这一张
+    返回 [(行号, 现在用的图, 改用的图, 和现在用的图差多少), ...]."""
+    table = common.script_path(ep)
+    fields, rows = common.read_table(table)
+    caps, ocr, seen, families, found, looked = {}, {}, {}, {}, [], 0
+
+    def view(name):
+        """一张图字幕带以上的画面: 这一趟新取的用新取的, 不然读 frames/ 里的; 没有这张图返回 None."""
+        if name not in seen:
+            have = cv2.imread(common.frame_path(name))
+            seen[name] = None if have is None else picture(have, band_top)
+        return seen[name]
+
+    for n, row in enumerate(rows, 2):
+        own = shared(row)
+        if not own:
+            continue
+        part, now = row["原话"], row["图片"]
+        if part not in caps:
+            caps[part] = open_video(part)
+            table_of_part = common.ocr_path(part)
+            ocr[part] = ({int(r["序号"]): r for r in common.read_table(table_of_part)[1]}
+                         if os.path.exists(table_of_part) else {})
+        frame = read_frame(caps[part], common.midpoint(ocr[part].get(int(row["原序号"]), row)))
+        if frame is None or view(now) is None or view(now).shape != picture(frame, band_top).shape:
+            print(f"  第 {n} 行: 读不到帧, 或者 frames/ 里的 {now} 用不了, 跳过")
+            continue
+        looked += 1
+        mine = picture(recompress(frame, quality), band_top)
+        family = families.setdefault(now, [now])     # 原来共用这张图的几句现在用着的图, 最近用上的排在最后
+        best = next((name for name in reversed(family) if most_changed(mine, view(name)) < block), None)
+        if best is None:                             # 和哪一张都不一样: 用它自己的
+            best, seen[own] = own, mine
+            if apply:
+                save(frame, own, quality)
+        if best in family:
+            family.remove(best)
+        family.append(best)
+        if best != now:
+            found.append((n, now, best, most_changed(mine, view(now))))
+            row["图片"] = best
+    if apply and found:
+        common.write_table(table, fields, rows)
+    print(f"{ep}: 和前面的句子共用图的 {looked} 句里, {len(found)} 句画面不一样"
+          + ("" if not found else ", 已改" if apply else " (加 --apply 才改)"))
+    for n, now, best, gap in found:
+        print(f"  第 {n} 行: {now} -> {best} (差 {gap:.0f})")
+    return found
 
 
 def main():
-    p = argparse.ArgumentParser(description="截图. 四种用法见文件开头.")
+    p = argparse.ArgumentParser(description="截图. 五种用法见文件开头.")
     p.add_argument("part", nargs="?", help="哪一话, 如 p04-1")
     p.add_argument("ranges", nargs="?", help="OCR 表里的序号范围, 如 41-43,54-59,68-237")
     p.add_argument("--at", help="只在这个时间点截一张, 写成 时:分:秒, 如 00:09:11")
@@ -273,7 +410,10 @@ def main():
     p.add_argument("--fill", metavar="集", help="按这一集的台词表, 把 frames/ 里缺的图补回来, 如 --fill 2")
     p.add_argument("--check", metavar="集", help="这一集用到的图, 照表里记的出处重截一遍, 和现有的比, 如 --check 2")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
-    p.add_argument("--threshold", type=float, default=4.0, help="平均像素差低于此值视为同一画面")
+    p.add_argument("--unshare", metavar="集", help="这一集里和前面的句子共用一张图、画面其实不一样的行, 如 --unshare 2")
+    p.add_argument("--apply", action="store_true", help="配合 --unshare: 真的改表 (不加只列出来)")
+    p.add_argument("--threshold", type=float, default=4.0, help="整幅平均每个像素差得比这个少, 而且 ...")
+    p.add_argument("--block", type=float, default=LIMIT, help="... 差得最大的那一小块也比这个少, 才当作同一画面")
     p.add_argument("--quality", type=int, default=80)
     p.add_argument("--dry", action="store_true", help="按表截时只截图, 不写回表")
     args = p.parse_args()
@@ -282,6 +422,8 @@ def main():
         fill(common.ep_name(args.fill), args.quality)
     elif args.check:
         sys.exit(1 if check(common.ep_name(args.check), args.quality) else 0)
+    elif args.unshare:
+        unshare(common.ep_name(args.unshare), args.band_top, args.block, args.quality, args.apply)
     elif not args.part:
         sys.exit(__doc__)
     elif args.at:
@@ -289,7 +431,8 @@ def main():
             sys.exit("--at 要和 --name 一起用")
         grab_one(common.part_name(args.part), args.at, args.name, args.quality)
     elif args.ranges:
-        grab_by_table(common.part_name(args.part), args.ranges, args.band_top, args.threshold, args.quality, args.dry)
+        grab_by_table(common.part_name(args.part), args.ranges, args.band_top, args.threshold, args.block,
+                      args.quality, args.dry)
     else:
         sys.exit("要么给序号范围, 要么用 --at")
 

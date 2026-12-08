@@ -142,8 +142,21 @@ def run_frame_name(name, k):
     return name if k == 0 else f"{name[:-len('.webp')]}_{k + 1:02d}.webp"
 
 
-def unfold(rows):
+def whole_frames(step, fps):
+    """"帧"里写的间隔 (毫秒) 在每秒 fps 帧的片子里合几帧; 合不成整数帧的返回 None.
+    表里的毫秒数是凑整过的 (每秒 24 帧的片子一帧 41.67 毫秒, 表里写 42), 所以和整数帧差在半毫秒以内的都算:
+        每秒 24 帧: 42 -> 1, 83 -> 2, 125 -> 3, 208 -> 5;  200 -> None (合 4.8 帧)
+        每秒 20 帧: 50 -> 1, 200 -> 4"""
+    n = step * fps / 1000
+    whole = round(n)
+    return whole if whole >= 1 and abs(n - whole) <= 0.5 * fps / 1000 + 1e-9 else None
+
+
+def unfold(rows, fps_of=None):
     """把"帧"填了三个数的行展开成一帧一行, 别的行原样. 返回新的一串行, 不改原来的.
+    fps_of 平时不给. 截图那边 (grab_frames.py) 给: 一个函数, 话的名字 -> 那一话每秒几帧 (问不到就 None).
+    给了, 间隔合整数帧的段, 各帧的时间就按帧号推 (第一帧是原片第几帧, 往后每次加几帧), 不按毫秒推:
+    毫秒数是凑整过的, 一路加下去会越偏越多 (每秒 24 帧的片子里隔 42 毫秒取 99 帧, 末了偏出将近一帧).
     展开出来的每一行:
         图片      这一帧的文件名 (run_frame_name)
         起, 止    这一帧在原片里的时间 (两格一样)
@@ -159,8 +172,10 @@ def unfold(rows):
             continue
         count, step, show = (int(g) for g in RUN.fullmatch(text).groups())
         start = parse_ts(row["起"])
+        fps = fps_of(row["原话"]) if fps_of else None
+        jump = whole_frames(step, fps) if fps else None
         for k in range(count):
-            at = fmt_ts(start + k * step / 1000)
+            at = fmt_ts((round(start * fps) + k * jump) / fps if jump else start + k * step / 1000)
             frame = dict(row, 图片=run_frame_name(row["图片"], k), 起=at, 止=at, 时长=str(show), 帧="", 段=str(n))
             if k == count - 1 and (row.get("时长") or "").strip():
                 frame["时长"] = row["时长"].strip()

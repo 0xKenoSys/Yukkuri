@@ -73,6 +73,33 @@ class Runs(unittest.TestCase):
             self.assertEqual([r["类型"] for r in out], [kind] * 3)                # 只放图的: 每一帧都还是只放图
             self.assertEqual([r["时长"] for r in out], ["150"] * 3)               # "时长"没填: 最后一帧和别的帧一样
 
+    def test_unfold_a_line_that_continues(self):
+        # "续"的行也能填"帧": 一句话先定住、后半句才动起来. 接着上一句的字, 所以每一帧都是"续"
+        out = common.unfold([self.row(类型="续", 原序号="")])
+        self.assertEqual([r["类型"] for r in out], ["续"] * 3)
+        self.assertEqual([r["中文"] for r in out], ["边走边说"] * 3)
+
+    def test_whole_frames(self):
+        # 表里的毫秒数是凑整的: 每秒 24 帧的片子一帧 41.67 毫秒, 写成 42
+        self.assertEqual([common.whole_frames(ms, 24) for ms in (42, 83, 125, 167, 208, 250)], [1, 2, 3, 4, 5, 6])
+        self.assertEqual([common.whole_frames(ms, 20) for ms in (50, 100, 200)], [1, 2, 4])
+        self.assertEqual(common.whole_frames(42, 23.99997), 1)        # 原片报的帧率不是整数也认
+        for ms, fps in ((200, 24), (41, 24), (100, 24), (42, 20), (10, 24)):
+            self.assertIsNone(common.whole_frames(ms, fps), (ms, fps))
+
+    def test_unfold_keeps_to_whole_frames(self):
+        # 给了帧率: 各帧的时间按帧号推. 每秒 24 帧、隔 42 毫秒取 99 帧, 照毫秒加到末了是 14.116 秒, 偏出将近一帧
+        row = self.row(起="00:00:10.000", 止="00:00:10.000", 帧="99/42/42")
+        by_number = common.unfold([row], lambda part: 24)
+        self.assertEqual(by_number[1]["起"], "00:00:10.042")
+        self.assertEqual(by_number[-1]["起"], "00:00:14.083")          # 第 240 + 98 帧
+        self.assertEqual(common.unfold([row])[-1]["起"], "00:00:14.116")
+        # 间隔合不成整数帧的 (这里是 4.8 帧)、问不到帧率的: 仍照毫秒推
+        odd = self.row(起="00:00:10.000", 止="00:00:10.000", 帧="3/200/200")
+        self.assertEqual([r["起"] for r in common.unfold([odd], lambda part: 24)],
+                         ["00:00:10.000", "00:00:10.200", "00:00:10.400"])
+        self.assertEqual(common.unfold([row], lambda part: None)[-1]["起"], "00:00:14.116")
+
     def test_two_runs_get_different_marks(self):
         out = common.unfold([self.row(), self.row(图片="p06_0127a.webp")])
         self.assertEqual(len({r["段"] for r in out}), 2)

@@ -69,6 +69,36 @@ class Sources(helper.TempRepo):
             "p01_0001a_03.webp": ("p01", 10.4),
         })
 
+    def test_step_that_is_not_whole_frames(self):
+        # 每秒 24 帧的片子里隔 200 毫秒是 4.8 帧: 报出来. 隔 208 (5 帧) 的、问不到帧率的不报
+        self.table("script/ep01.csv", SCRIPT + ["时长", "帧"], [
+            ["画面", "", "p01_0001a.webp", "p01", "", "00:00:10.000", "00:00:10.000", "", "9/200/200"],
+            ["画面", "", "p01_0001b.webp", "p01", "", "00:00:20.000", "00:00:20.000", "", "9/208/208"],
+            ["画面", "", "p01_0001c.webp", "p01", "", "00:00:30.000", "00:00:30.000", "", "三帧"],
+        ])
+        found = grab_frames.odd_steps("ep01", lambda part: 24.0)
+        self.assertEqual(len(found), 1)
+        self.assertIn("第 2 行", found[0])
+        self.assertIn("208", found[0])                                        # 顺带说该填多少
+        slow = grab_frames.odd_steps("ep01", lambda part: 20.0)               # 每秒 20 帧: 200 合 4 帧, 208 不合
+        self.assertEqual(len(slow), 1)
+        self.assertIn("第 3 行", slow[0])
+        self.assertEqual(grab_frames.odd_steps("ep01", lambda part: None), [])
+        self.assertEqual(grab_frames.odd_steps("ep01"), [])                    # 临时仓库里没有原片
+
+    def test_which_rows_share_a_picture(self):
+        row = lambda **cells: {**{"类型": "", "中文": "甲", "图片": "p01_0001.webp", "原话": "p01", "原序号": "3", "帧": ""}, **cells}
+        self.assertEqual(grab_frames.shared(row()), "p01_0003.webp")           # 用着第 1 句的图: 它自己的该叫这个
+        for cells in (dict(原序号="1"),                      # 就是它自己的图
+                      dict(原序号=""),                       # 手工补的行
+                      dict(图片="p01_0001a.webp"),           # 手工补的图
+                      dict(图片="p01_0001_loop.webp"),       # 动图
+                      dict(图片="p01_0005.webp"),            # 名字里的序号比它自己的还大: 不是按表截时并的
+                      dict(类型="续"), dict(类型="整帧"),
+                      dict(中文=""),                         # 不演的行
+                      dict(原话="p02"), dict(图片="")):
+            self.assertIsNone(grab_frames.shared(row(**cells)), cells)
+
     def test_ranges(self):
         self.assertEqual(grab_frames.parse_ranges("41-43, 54"), {41, 42, 43, 54})
 
@@ -97,6 +127,18 @@ class SameFrame(unittest.TestCase):
         self.assertIsNone(grab_frames.distance(None, self.frame(), 80))
         self.assertIsNone(grab_frames.distance(have, None, 80))
         self.assertIsNone(grab_frames.distance(have[:60], self.frame(), 80))          # 尺寸不一样
+
+    def test_small_change_shows_in_one_block(self):
+        # 人物只动了眼和嘴: 整幅平均几乎看不出, 差得最大的那一小块却很明显
+        calm, blink = self.frame(), self.frame()
+        blink[48:56, 40:52] = (10, 10, 10)                                    # 方块上一小条变黑
+        a, b = grab_frames.picture(calm), grab_frames.picture(blink)
+        self.assertLess(float(np.abs(a - b).mean()), 4.0)                     # 早先只看这个: 当成同一画面
+        self.assertGreater(grab_frames.most_changed(a, b), grab_frames.LIMIT)
+        self.assertEqual(grab_frames.most_changed(a, a), 0)
+        stored = grab_frames.picture(self.stored(calm))                       # 同一帧压过一遍: 噪点够不上
+        self.assertLess(grab_frames.most_changed(a, stored), grab_frames.LIMIT)
+        self.assertEqual(grab_frames.picture(calm).shape[0], int(120 * 0.74))  # 只比字幕带以上
 
     def test_clearly_better(self):
         better = grab_frames.clearly_better

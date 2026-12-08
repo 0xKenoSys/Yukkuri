@@ -135,14 +135,16 @@ def sync_images(used, problems):
             shutil.copyfile(src, dst)
             copied += 1
         size += os.path.getsize(src)
-    removed = 0
-    for name in os.listdir(img_dir):
+    removed, stuck = 0, []
+    for name in sorted(os.listdir(img_dir)):
         if name not in used and not name.startswith("."):
             try:
                 os.remove(os.path.join(img_dir, name))
                 removed += 1
-            except OSError:
-                pass
+            except OSError:                  # 系统不让删 (文件夹只读、文件被占着): 不停下, 但要说出来
+                stuck.append(name)
+    if stuck:
+        problems.append(f"dist/img 里有 {len(stuck)} 张用不上的图没删掉 (系统不让删), 如 {stuck[0]}; 成品里多着这几张")
     print(f"图片: {len(used)} 张, {size / 1e6:.1f} MB (新抄 {copied} 张, 删掉 {removed} 张)")
 
 

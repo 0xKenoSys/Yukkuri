@@ -41,6 +41,17 @@ class CheckLine(unittest.TestCase):
         self.assertEqual(len(self.problems("（情报只是从GM那里听说的）")), 1)
         self.assertEqual(self.problems("“这是ZUNDOGMX神的宣告”"), [])      # 别的英文词里夹着的 GM 不算
 
+    def test_exempt(self):
+        # 看过了、就该这样写的那一截字不查; 同一句里别的毛病照报, 别的句子也照报
+        exempt = ["GM文件", "Go Home", "的工作”"]
+        check = lambda text: check_script.check_line(text, WORDS, exempt)
+        self.assertEqual(check("“先从GM文件开始找起吧”"), [])
+        self.assertEqual(check("“Go Home吧”"), [])
+        self.assertEqual(check("似乎在那里从事着‘组织’所给予的工作”"), [])
+        self.assertEqual(len(check("“先从GM文件 开始找起吧”")), 1)
+        self.assertEqual(len(check("（情报只是从GM那里听说的）")), 1)
+        self.assertEqual(len(self.problems("“先从GM文件开始找起吧”")), 1)       # 没给豁免的时候照报
+
     def test_tail(self):
         self.assertEqual(len(self.problems("“请便请便”己")), 1)
         self.assertEqual(len(self.problems("捞了一大笔钱！是H20")), 1)
@@ -52,6 +63,47 @@ class WordList(unittest.TestCase):
         words = dict(check_script.load_words(common.path(*check_script.STANDARD)))
         self.assertEqual(words.get("好象"), "好像")
         self.assertEqual(words.get("GM"), "游戏主持人")
+
+
+    def test_exempt_read_from_the_real_standard(self):
+        """豁免的写法也是从《字幕校对标准》里读的 (第九节那张表), 而且不会混进词表里去."""
+        standard = common.path(*check_script.STANDARD)
+        exempt = check_script.load_exempt(standard)
+        self.assertIn("PC文件", exempt)
+        self.assertFalse(set(exempt) & set(dict(check_script.load_words(standard))))
+
+
+class Tables(helper.TempRepo):
+    def test_each_table_is_read_by_its_header(self):
+        file = self.put("docs/标准.md", "\n".join([
+            "| 原来 | 改成 | 出处 |", "|---|---|---|", "| 好象 | 好像 | 例 |", "",
+            "一段话", "",
+            "| 豁免的写法 | 理由 |", "|---|---|", "| PC文件 | 这里是电脑 |",
+            "| 缩写 | 写成 |", "|---|---|", "| GM | 游戏主持人 |", "",
+            "| 别的表 | 不相干 |", "|---|---|", "| 甲 | 乙 |", ""]))
+        self.assertEqual(check_script.load_words(file), [("好象", "好像"), ("GM", "游戏主持人")])
+        self.assertEqual(check_script.load_exempt(file), ["PC文件"])
+
+
+class Timing(helper.TempRepo):
+    COLS = ["类型", "中文", "时长", "起", "止", "帧"]
+
+    def test_long_and_short(self):
+        self.table("script/ep01.csv", self.COLS, [
+            ["", "和原片一样久", "2000", "00:00:10.000", "00:00:12.100", ""],
+            ["", "比原片久得多", "5000", "00:00:13.000", "00:00:15.000", ""],
+            ["", "没填时长的不看", "", "00:00:16.000", "00:00:17.000", ""],
+            ["", "一句拆成两行", "1500", "00:00:20.000", "00:00:21.500", ""],        # 两行加起来 3000, 原片 3000
+            ["续", "一句拆成两行", "1500", "00:00:21.500", "00:00:23.000", ""],
+            ["", "拆了, 加起来太短", "500", "00:00:30.000", "00:00:32.000", ""],     # 加起来 1000, 原片 4000
+            ["续", "拆了, 加起来太短", "500", "00:00:32.000", "00:00:34.000", ""],
+            ["画面", "", "800", "00:00:40.000", "00:00:40.000", ""],                 # 只截了一帧: 核对不了
+            ["画面", "", "400", "00:00:50.000", "00:00:50.000", "5/50/100"],         # 连续帧: 核对不了
+            ["", "差得不到 300 毫秒", "400", "00:01:00.000", "00:01:00.200", ""],
+        ])
+        listed, blind = check_script.timing("ep01")
+        self.assertEqual(listed, [("3", 1, 5000, 2000), ("7", 2, 1000, 4000)])
+        self.assertEqual(blind, 2)
 
 
 class CheckTable(helper.TempRepo):
