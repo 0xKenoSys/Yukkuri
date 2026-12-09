@@ -247,6 +247,80 @@ class Player(unittest.TestCase):
         self.wait(1)
         self.assertEqual(self.count(), "3 / 8")
 
+    def test_tap_right_just_after_it_walked_on(self):
+        """自己刚走到新的一句, 250 毫秒以内点右侧不算数 (手指落下之前闹钟先到了点; 不然刚出来的这一句一闪而过).
+        过了这一会儿照常; 连着手点不受影响; 点左侧不在此列; 暂停着的时候也不在此列"""
+        self.open("#2", "2 / 8")
+        self.wait(870)                                         # 自己走到第 3 句
+        self.assertEqual(self.count(), "3 / 8")
+        self.tap("右")
+        self.assertEqual(self.count(), "3 / 8")
+        self.wait(249)
+        self.tap("右")
+        self.assertEqual(self.count(), "3 / 8")
+        self.wait(1)
+        self.tap("右")
+        self.assertEqual(self.count(), "4 / 8")
+        self.tap("右")                                         # 手点之后紧接着再点: 照走
+        self.assertEqual(self.count(), "5 / 8")
+        self.wait(2000)                                        # 自己走到第 6 句
+        self.assertEqual(self.count(), "6 / 8")
+        self.tap("左")                                         # 往回点: 照走
+        self.assertEqual(self.count(), "5 / 8")
+        self.wait(2000)
+        self.assertEqual(self.count(), "6 / 8")
+        self.tap("中")                                         # 暂停了再点右侧: 照走
+        self.tap("右")
+        self.assertEqual(self.count(), "7 / 8")
+
+    def test_tap_right_inside_a_run_always_counts(self):
+        """一段连续帧当中, 帧自己走一下不算"走到新的一句": 紧接着点右侧, 剩下的照样跳过.
+        (帧一两百毫秒就走一下, 要是也挡 250 毫秒, 段里就永远点不动.) 自己走出这一段, 才又算"""
+        self.open("#ep03-2", "2 / 8")
+        self.wait(100)                                         # 段里自己走了一帧
+        self.assertEqual(self.count(), "3 / 8")
+        self.tap("右")
+        self.assertEqual(self.count(), "5 / 8")                # 落到后一段的头一帧
+        self.wait(200)                                         # 后一段两帧演完, 自己走到"后一句"
+        self.assertEqual((self.count(), self.text()), ("7 / 8", "后一句"))
+        self.tap("右")
+        self.assertEqual(self.count(), "7 / 8")
+        self.wait(250)
+        self.tap("右")
+        self.assertEqual(self.count(), "8 / 8")
+
+    def test_fetches_the_rest_of_a_run_ahead(self):
+        """往后先取 8 张图; 取满时正落在一段连续帧当中, 就把这一段取完, 不停在半当中; 段后面的不多取.
+        现成的三集里没有够长的一段, 所以这一条不经过导出脚本, 直接喂给播放器一集 (格式见 player.js 开头)"""
+        frames = ["r%02d.webp" % n for n in range(20)]
+        lines = ([{"zh": "前一句", "img": "a.webp"}]
+                 + [{"zh": "", "type": "still", "img": f, "ms": 100, "run": 1} for f in frames]
+                 + [{"zh": "后一句", "img": "z.webp"}, {"zh": "再后一句", "img": "y.webp"}])
+        asked = []
+
+        def picture(route):
+            asked.append(route.request.url.split("/")[-1])
+            route.fulfill(body=png((90, 90, 90)), content_type="image/png")
+
+        self.page.route("**/data/ep01.json*", lambda route: route.fulfill(json={"lines": lines}))
+        self.page.route("**/img/*", picture)
+        self.open(at="1 / 23")
+        # asked 是浏览器来要图时才记的, 而"来要"这个消息要等测试去问页面一句才收得到: 所以每回都顺带问一下句号
+        self.until(lambda: self.count() == "1 / 23" and len(asked) >= 21, "这一段的图没有取全")
+        time.sleep(0.2)                                        # 真的等一会儿: 不该再多取
+        self.assertEqual(self.count(), "1 / 23")
+        self.assertEqual(sorted(asked), ["a.webp"] + frames)
+
+    def test_finger_on_the_picture(self):
+        """手指落在图上, 算是点在台子上: 图自己不接手指 (按久了不弹"存储图像", 也拖不走); 连点两下不当成双击放大"""
+        self.open("#2", "2 / 8")
+        self.until(lambda: self.image() == "p01_0001.webp", "图没有出来")
+        box = self.page.locator("#img").bounding_box()
+        hit = self.page.evaluate("([x, y]) => document.elementFromPoint(x, y).id",
+                                 [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2])
+        self.assertEqual(hit, "stage")
+        self.assertEqual(self.page.evaluate("getComputedStyle(document.body).touchAction"), "manipulation")
+
     def test_same_words_blink(self):
         """相邻两句的字一模一样: 换句之间字先灭 150 毫秒, 再连图带字一起亮"""
         self.open("#3", "3 / 8")

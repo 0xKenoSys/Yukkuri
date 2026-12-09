@@ -19,6 +19,7 @@ body {
   font-family: -apple-system, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
   -webkit-tap-highlight-color: transparent;
   user-select: none; -webkit-user-select: none;
+  touch-action: manipulation;                      /* 连点两下不当成"双击放大" (手机浏览器的手势); 连点右侧跳句时画面不会忽然放大 */
 }
 #screen {
   max-width: 560px; height: 100%; margin: 0 auto;
@@ -28,7 +29,9 @@ body {
   width: 100%; aspect-ratio: 4 / calc(3 * var(--keep));
   overflow: hidden; background: #000; flex: none;
 }
-#img { width: 100%; display: block; }
+/* 图不接手指: 手指落在图上, 算是点在它底下的台子上. 不然按久一点, 手机会弹出"存储图像"之类的菜单
+   (iPhone 靠 -webkit-touch-callout 关, 安卓和微信里靠 pointer-events 关), 电脑上还能把图拖走 */
+#img { width: 100%; display: block; pointer-events: none; -webkit-touch-callout: none; }
 #text {
   white-space: pre-line;                           /* 台词里的换行 (表里写作 ｜) 照着折行 */
   flex: 1; padding: 20px 18px;

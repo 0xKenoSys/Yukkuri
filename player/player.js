@@ -1,5 +1,6 @@
 // 播放器: 换图换字, 自动往下走.
 //   点中间: 暂停 / 继续      点右侧: 下一句      点左侧: 上一句
+//   自己刚换到新的一句, 紧接着 (GUARD 毫秒以内) 点右侧不算数, 免得刚出来的一句被跳过 (见 stepNext)
 //   底下一排, 从左到右: 句号, "第 N 集", 速度档 (点了换档)
 //   进度条: 拖到这一集的任意一句 (拖着只预览字, 松手才跳)      点 "第 N 集": 开目录, 换集
 //   键盘 (电脑上): 空格 暂停, ← → 跳句, Esc 收起目录
@@ -18,6 +19,8 @@ const LANG = 'zh';
 const SPEEDS = [0.75, 1, 1.5, 2];
 const BLINK = 150;                               // 相邻两句的字一模一样时, 换句之间字先灭这么久 (毫秒)
 const AHEAD = 8;                                 // 往后先取几张图. 连点右侧时图跟得上, 靠的就是这个数; 一张约 30 KB
+const AHEAD_MAX = 48;                            // 取满 AHEAD 张时正落在一段连续帧当中, 就接着取完这一段; 再长也只取到这么多张
+const GUARD = 250;                               // 自己刚走到新的一句, 这么久 (毫秒) 以内点右侧不算数, 见 stepNext
 const BUILD = window.BUILD || '';                // 内容指纹, 导出脚本写在 index.html 里; 挂在地址后面, 防旧缓存
 // 下面三样只记在读者自己的浏览器里
 const KEY_SPEED = 'yukkuri.speed';               // 速度档, 选过就记住
@@ -39,6 +42,7 @@ let cur = 0;             // 现在是第几集 (从 0 数)
 let lines = [];          // 这一集的台词
 let i = 0;               // 现在是第几句 (从 0 数)
 let paused = false, timer = null, wakeLock = null;
+let autoAt = -Infinity;                          // 眼前这一句要是闹钟到点、自己走到的: 是什么时候到的 (performance.now() 的毫秒数); 不是, 就是 -Infinity
 let shown = '', blinkTimer = null;               // 屏幕上现在是哪一句 (集:句); 字灭掉之后再亮起来的闹钟
 let onStage = '';                                // 台上真正显示着的是哪张图 (文件名); 取到了才算, 见 fit()
 let ahead = new Map();                           // 先取回来备着的图: 文件名 -> Image. 拿在手里, 免得还没用上就被浏览器收走
@@ -124,10 +128,14 @@ function showStatus() {
 }
 
 // 把后面 AHEAD 张不一样的图先取回来, 换图时不闪, 连点右侧时也跟得上.
+// 取满的时候要是正落在一段连续帧当中, 接着把这一段取完 (最多 AHEAD_MAX 张): 连续帧一帧只停一两百毫秒,
+// 只垫 AHEAD 张的话一秒上下就演完了, 后半段的图得边演边取, 网慢一点动作就卡.
 // 只留眼前这一窗: 已经在取的接着用, 不重取; 走过去了的放手 (浏览器自己的缓存里还有, 退回去不用再下).
 function preload() {
   const keep = new Map();
-  for (let k = i + 1; k < lines.length && keep.size < AHEAD; k++) {
+  for (let k = i + 1; k < lines.length && keep.size < AHEAD_MAX; k++) {
+    const midRun = inRun(k) && lines[k].run === lines[k - 1].run;      // 第 k 句和它前一句在同一段连续帧里
+    if (keep.size >= AHEAD && !midRun) break;                          // 取满了, 又不在一段的半当中: 到此为止
     const f = lines[k].img;
     if (!f || f === lines[i].img || keep.has(f)) continue;
     let im = ahead.get(f);
@@ -141,18 +149,27 @@ function preload() {
 function schedule() {
   clearTimeout(timer);
   if (paused || document.hidden || !toc.hidden || atEnd()) return;     // 目录开着的时候也不往下走
-  timer = setTimeout(next, dwell(lines[i]));
+  timer = setTimeout(auto, dwell(lines[i]));
 }
 
-// 跳到这一集的第 n 句 (从 0 数), 这一句从头计时
-function go(n) {
+// 闹钟到点: 自己走下一句. 走到的要是新的一句 (不是同一段连续帧里的下一帧), 告诉 go 记下时刻, stepNext 要用
+function auto() {
+  const sameRun = inRun(i) && i < lines.length - 1 && lines[i + 1].run === lines[i].run;
+  next(!sameRun);
+}
+
+// 跳到这一集的第 n 句 (从 0 数), 这一句从头计时.
+// byItself: 是闹钟到点自己走到新的一句 (见 auto), 记下时刻; 别的走法 (手点、拖进度条、换集……) 都不给, 把那个时刻抹掉
+function go(n, byItself) {
+  autoAt = byItself ? performance.now() : -Infinity;
   i = Math.max(0, Math.min(lines.length - 1, n));
   show();
   schedule();
 }
 
-// 换到第 k 集. at 是从第几句开始: 不给, 就回到这一集上次停的地方; 负数从末尾倒着数 (-1 是最后一句)
-function openEpisode(k, at) {
+// 换到第 k 集. at 是从第几句开始: 不给, 就回到这一集上次停的地方; 负数从末尾倒着数 (-1 是最后一句).
+// byItself 原样交给 go
+function openEpisode(k, at, byItself) {
   clearTimeout(timer);
   return fetch('data/' + episodes[k] + '.json?v=' + BUILD)
     .then((r) => r.json())
@@ -161,14 +178,14 @@ function openEpisode(k, at) {
       lines = d.lines;
       set(KEY_EP, episodes[cur]);
       if (at === undefined) at = parseInt(get(keyOf(episodes[cur])), 10) || 0;
-      go(at < 0 ? lines.length + at : at);
+      go(at < 0 ? lines.length + at : at, byItself);
     })
     .catch(() => { text.textContent = '读不到台词数据。'; });
 }
 
-function next() {
-  if (i < lines.length - 1) go(i + 1);
-  else if (cur < episodes.length - 1) openEpisode(cur + 1, 0);         // 这一集演完, 接下一集
+function next(byItself) {
+  if (i < lines.length - 1) go(i + 1, byItself);
+  else if (cur < episodes.length - 1) openEpisode(cur + 1, 0, byItself);   // 这一集演完, 接下一集
 }
 
 function prev() {
@@ -189,7 +206,11 @@ function runStart(k) {
 
 // 读者亲手往后跳 (点右侧 / →). 正放着连续帧: 这一段剩下的跳过, 落到它后面那一句.
 // 暂停着的时候不跳, 一帧一帧走, 好停下来细看.
+// 自己刚走到新的一句 (GUARD 毫秒以内) 的时候, 这一下不算数: 读者是看完上一句才伸手的, 手指还没落下闹钟先到了点;
+// 照样往后跳的话, 刚出来的这一句就一闪而过. 只挡"自己走"之后的这一下: 读者手动走过一步 (go 里把时刻抹掉了), 就不再挡.
+// 一段连续帧当中不设这一道: 那里一两百毫秒就自己走一帧, 设了就永远点不动 (见 auto).
 function stepNext() {
+  if (!paused && performance.now() - autoAt < GUARD) return;
   if (paused || !inRun(i)) { next(); return; }
   let k = i;
   while (k < lines.length && lines[k].run === lines[i].run) k++;
