@@ -15,7 +15,9 @@
     5. 句尾挂着东西: 以引号 (或括号) 开头的句子, 收尾的引号外面还挂着几个字 (OCR 的残字多是这样);
        或者一句话以字母、数字结尾
 
-另外, 填了"帧"的行 (连续帧, 见 common.unfold), 那一格填得不对的也报.
+另外两样, 什么类型的行都查:
+    - 各格和"类型"配不配 (common.KINDS 那张表): 类型不认识, "画面"填了字, 字卡配了图, "续"的字不是接着上一句写的 ……
+    - 填了"帧"的行 (连续帧, 见 common.unfold), 那一格填得不对.
 
 查出来的不一定是错 (比如台词本来就以英文结尾), 逐条看过即可. 看过了、就该这样写的, 记进标准文档里
 "豁免的写法 | 理由"那张表 (第九节): 台词里的这一截往后不再报. 记的是那一截字, 不是行号, 表里插行删行不受影响.
@@ -114,11 +116,14 @@ def check_table(ep, words, exempt=()):
     _, rows = common.read_table(common.script_path(ep))
     common.number_lines(rows)
     result = []
+    before = None                                # 前面最近的一行要演的, "续"要拿它来对
     for row in rows:
         text = (row.get("中文") or "").strip()
-        wrong = common.run_problem(row)          # "帧"一格: 什么类型的行都查
+        wrong = common.kind_problems(row, before) + [w for w in [common.run_problem(row)] if w]   # 各格配不配、"帧"一格: 什么类型的行都查
         if wrong:
-            result.append((row["行"], text, [wrong]))
+            result.append((row["行"], text, wrong))
+        if text or row.get("类型") in common.STILL_KINDS:
+            before = row
         if not text or row.get("类型") in ("字卡", "整帧"):
             continue
         found = check_line(text, words, exempt)

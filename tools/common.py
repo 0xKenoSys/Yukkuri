@@ -137,6 +137,52 @@ def run_problem(row):
     return None
 
 
+# 哪种"类型"的行, "中文""图片""帧"三格各该怎样. 这张表是唯一的一份: check_script.py 照它查, README「哪种类型能填什么」
+# 照它抄 (tests/test_common.py 里比着, 两边不一样测试不过). 要添一种类型, 先在这里添一行.
+#   中文: "填" 要有字 (留空 = 这一行不演, 不查);  "空" 不能填 (填了也不显示);  "随意" 填不填都行 (整帧: 只作抄录, 不显示)
+#   图片: "填" 要有;  "空" 不能有
+#   帧:   "可" 可以做连续帧 (怎么填见 run_problem);  "不可"
+KINDS = {
+    "":     {"中文": "填", "图片": "填", "帧": "可"},
+    "字卡": {"中文": "填", "图片": "空", "帧": "不可"},
+    "画面": {"中文": "空", "图片": "填", "帧": "可"},
+    "整帧": {"中文": "随意", "图片": "填", "帧": "可"},
+    "续":   {"中文": "填", "图片": "填", "帧": "可"},
+}
+CLOSERS = "”’）」』"                                              # 收尾的引号、括号: 比"续"和上一句的字时先去掉
+
+
+def kind_problems(row, before=None):
+    """这一行各格和它的"类型"配不配 (照 KINDS) -> 问题的清单 (没问题就是空的).
+    before: 它前面最近的一行要演的 (没有就是 None), "续"要拿它来对: 续的是上一句话, 字得从上一句的字接着往下写.
+    "帧"一格本身填得对不对归 run_problem; 这里只管各格之间配不配."""
+    kind = row.get("类型") or ""
+    text = (row.get("中文") or "").strip()
+    image = (row.get("图片") or "").strip()
+    ms = (row.get("时长") or "").strip()
+    if kind not in KINDS:
+        return [f'"类型"填了不认识的"{kind}" (认得的: 留空、' + "、".join(k for k in KINDS if k) + ")"]
+    want = KINDS[kind]
+    if want["中文"] == "填" and not text:
+        return ['"续"的"中文"空着: 这一行不演, 上一句的画面也就不换了'] if kind == "续" else []   # 留空 = 不演, 别的不查
+    found = []
+    if want["中文"] == "空" and text:
+        found.append(f'"{kind}"不出字, "中文"里填的不会显示 (要出字: 类型留空或填"续"; 只是抄录图里的字: 填"整帧")')
+    if want["图片"] == "填" and not image:
+        found.append('"图片"空着')
+    if want["图片"] == "空" and image:
+        found.append(f'"{kind}"不配图, "图片"里填的用不上')
+    if ms and not (ms.isdigit() and int(ms) > 0):
+        found.append(f'"时长"要填毫秒数 (大于 0 的整数), 写的是"{ms}"')
+    if kind == "续":
+        said = (before.get("中文") or "").strip() if before and (before.get("类型") or "") in ("", "续") else ""
+        if not said:
+            found.append('"续"的前面要是一句台词 (或者另一行"续")')
+        elif not text.startswith(said.rstrip(CLOSERS)):
+            found.append(f'"续"的字要从上一句接着往下写 (照抄, 或者在后面添), 上一句是「{said}」')
+    return found
+
+
 def run_frame_name(name, k):
     """一段里第 k 帧 (从 0 数) 的文件名: 第一帧就是表里填的名字, 往后的在后面编号, 从 _02 起."""
     return name if k == 0 else f"{name[:-len('.webp')]}_{k + 1:02d}.webp"

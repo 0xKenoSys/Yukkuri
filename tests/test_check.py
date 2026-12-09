@@ -108,13 +108,29 @@ class Timing(helper.TempRepo):
 
 class CheckTable(helper.TempRepo):
     def test_cards_and_empty_rows_are_skipped(self):
-        self.table("script/ep01.csv", ["类型", "中文"], [
-            ["字卡", "原作　某某"],        # 字卡里的全角空格是排版用的
-            ["", ""],
-            ["", "“有 空格”"],
+        self.table("script/ep01.csv", ["类型", "中文", "图片"], [
+            ["字卡", "原作　某某", ""],                    # 字卡里的全角空格是排版用的
+            ["", "", ""],
+            ["", "“有 空格”", "p01_0001.webp"],
         ])
         result = check_script.check_table("ep01", WORDS)
         self.assertEqual([number for number, _, _ in result], ["4"])      # 报的是文件里的行号: 表头第 1 行, 这一句第 4 行
+
+    def test_cells_that_do_not_fit_the_kind(self):
+        """各格和"类型"配不配 (common.KINDS), 什么类型的行都查; 一行有几样不对, 并成一条报"""
+        self.table("script/ep01.csv", ["类型", "中文", "图片", "时长"], [
+            ["", "“第一句”", "p01_0001.webp", ""],
+            ["续", "“第一句，还没完”", "p01_0001a.webp", "800"],      # 接着上一句往下写: 对的
+            ["续", "“另一句”", "p01_0001b.webp", ""],                # 不是接着写的
+            ["画面", "这里的字不会显示", "p01_0002a.webp", ""],
+            ["续", "这里的字不会显示", "p01_0002b.webp", ""],         # 前面是画面, 没有话可续
+            ["字卡", "完", "p01_0003.webp", ""],
+            ["整帧", "板上的字", "", "两秒"],                         # 没有图, 时长也不是数
+            ["插图", "", "p01_0004.webp", ""],
+        ])
+        result = check_script.check_table("ep01", WORDS)
+        self.assertEqual([number for number, _, _ in result], ["4", "5", "6", "7", "8", "9"])
+        self.assertEqual([len(found) for _, _, found in result], [1, 1, 1, 1, 2, 1])
 
     def test_run_cell_is_checked(self):
         """连续帧的"帧"一格填得不对的也报, 只放图的行也查"""

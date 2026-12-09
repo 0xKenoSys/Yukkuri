@@ -122,6 +122,59 @@ class Runs(unittest.TestCase):
             self.assertEqual(common.unfold([row]), [row], cells)    # 填得不对的不展开
 
 
+class Kinds(unittest.TestCase):
+    def row(self, kind="", text="", image="", ms=""):
+        return {"类型": kind, "中文": text, "图片": image, "时长": ms}
+
+    def test_what_fits(self):
+        said = self.row("", "“话说到一半”", "p01_0001.webp")
+        for row, before in [
+            (said, None),
+            (self.row("", "", ""), None),                                        # 中文留空: 不演, 不查
+            (self.row("字卡", "完"), said),
+            (self.row("画面", "", "p01_0001a.webp", "600"), said),
+            (self.row("整帧", "板上的字", "p01_0002.webp"), said),               # 整帧的字只是抄录
+            (self.row("整帧", "", "p01_0002.webp"), said),
+            (self.row("续", "“话说到一半”", "p01_0001a.webp"), said),            # 照抄
+            (self.row("续", "“话说到一半，说完了”", "p01_0001a.webp"), said),    # 在后面添
+            (self.row("续", "“话说到一半，说完了”", "p01_0001b.webp"), self.row("续", "“话说到一半”", "p01_0001a.webp")),
+        ]:
+            self.assertEqual(common.kind_problems(row, before), [], row)
+
+    def test_what_does_not(self):
+        said = self.row("", "“话说到一半”", "p01_0001.webp")
+        still = self.row("画面", "", "p01_0001a.webp")
+        for row, before, count in [
+            (self.row("插图", "", "p01_0001.webp"), None, 1),                    # 不认识的类型
+            (self.row("", "“有话没图”", ""), None, 1),
+            (self.row("字卡", "完", "p01_0001.webp"), None, 1),                  # 字卡不配图
+            (self.row("画面", "画面不出字", "p01_0001a.webp"), None, 1),
+            (self.row("整帧", "", ""), None, 1),
+            (self.row("", "“话”", "p01_0001.webp", "两秒"), None, 1),            # 时长不是数
+            (self.row("", "“话”", "p01_0001.webp", "0"), None, 1),
+            (self.row("续", "", "p01_0001a.webp"), said, 1),                     # 续的中文空着
+            (self.row("续", "“话说到一半”", "p01_0001a.webp"), None, 1),         # 头一行就是续
+            (self.row("续", "“话说到一半”", "p01_0001b.webp"), still, 1),        # 前面是画面
+            (self.row("续", "“另一句话”", "p01_0001a.webp"), said, 1),           # 不是接着写的
+            (self.row("续", "“另一句话”", "", "x"), said, 3),
+        ]:
+            self.assertEqual(len(common.kind_problems(row, before)), count, row)
+
+    def test_readme_shows_the_same_table(self):
+        """README「哪种类型能填什么」那张表是照 common.KINDS 抄的: 两边要一样."""
+        shown, inside = {}, False
+        with open(os.path.join(helper.REPO, "README.md"), encoding="utf-8") as f:
+            for line in f:
+                cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+                if cells[:4] == ["类型", "中文", "图片", "帧"]:
+                    inside = True
+                elif inside and not line.startswith("|"):
+                    break
+                elif inside and not set(cells[0]) <= set("-: "):
+                    shown["" if cells[0] == "留空" else cells[0]] = dict(zip(["中文", "图片", "帧"], cells[1:4]))
+        self.assertEqual(shown, common.KINDS)
+
+
 class Time(unittest.TestCase):
     def test_parse(self):
         self.assertEqual(common.parse_ts("00:09:11.5"), 551.5)
