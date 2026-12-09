@@ -228,8 +228,17 @@ function stepPrev() {
   if (paused) { prev(); return; }
   const k = runStart(i) - 1;                                           // 前面那一句
   if (k >= 0) go(runStart(k));
-  else if (cur > 0) openEpisode(cur - 1, -1);                          // 这一集开头就是连续帧 (或者本来就在第一句): 退回上一集
+  else if (cur > 0) backToPrevEpisode();                               // 这一集开头就是连续帧 (或者本来就在第一句): 退回上一集
   else if (i > 0) go(0);
+}
+
+// 读者亲手退回上一集的末尾. 上一集要是以一段连续帧收尾, 从那一段的头一帧放起, 道理同 stepPrev:
+// 落在最后一帧上的话, 它只停一两百毫秒就自己走回下一集, 手怎么点也退不回去.
+function backToPrevEpisode() {
+  const k = cur - 1;
+  return openEpisode(k, -1).then(() => {
+    if (cur === k && runStart(i) !== i) go(runStart(i));               // 读到了上一集, 而且落在一段的半当中
+  });
 }
 
 function togglePause() {

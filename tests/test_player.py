@@ -545,6 +545,27 @@ class Player(unittest.TestCase):
         self.tap("左")                                         # 退回上一集的最后一句
         self.until(lambda: self.count() == "8 / 8", "没有退回第一集")
 
+    def test_back_into_an_episode_that_ends_with_a_run(self):
+        """上一集以一段连续帧收尾 (第六集结尾开门的那道光): 从下一集点左侧退回去, 要落在那一段的头一帧.
+        落在最后一帧上的话, 它停一两百毫秒就自己走回下一集, 怎么点也退不回去.
+        小仓库里没有这样收尾的一集, 这里把第三集截掉末两句 (剩 1 前一句, 2 3 4 一段, 5 6 一段), 清单改成第三集、第二集."""
+        def index(route):
+            reply = route.fetch()
+            route.fulfill(response=reply, json=dict(reply.json(), episodes=["ep03", "ep02"]))
+
+        def cut(route):
+            reply = route.fetch()
+            data = reply.json()
+            route.fulfill(response=reply, json=dict(data, lines=data["lines"][:6]))
+
+        self.page.route("**/data/index.json*", index)
+        self.page.route("**/data/ep03.json*", cut)
+        self.open("#ep02", "1 / 4")
+        self.tap("左")
+        self.until(lambda: self.count() == "5 / 6", "退回上一集, 没有落在结尾那一段连续帧的头一帧")
+        self.tap("左")                                         # 再点一下: 这一段前面的那一句也是一段, 落在它的头一帧
+        self.until(lambda: self.count() == "2 / 6", "在上一集结尾的连续帧里再往回点, 没有退动")
+
     def test_stops_at_the_end_and_starts_over(self):
         self.open("#ep03-8", "8 / 8")
         self.assertEqual(self.text(), "完")
