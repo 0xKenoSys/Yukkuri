@@ -297,7 +297,9 @@ python3 tools/frames/grab_frames.py --unshare 3 --apply    改掉：那一句改
 
 1. 在台词表里把那一行的「图片」改名，扩展名前面加 `_loop`：`p06_0023.webp` 改成 `p06_0023_loop.webp`。
 2. `python3 tools/frames/grab_frames.py --fill 4`（4 是集号）：它见到带 `_loop` 的名字，就从这张图的出处那一帧起连着取 8 帧存下来。出处的规矩和单帧的图一样。
-3. `python3 tools/frames/grab_frames.py --check 4` 核对。
+3. `python3 tools/frames/grab_frames.py --check 4` 核对。动图取的帧要是过了出处那一句的「止」（多过两帧），它也会报。
+
+想知道某一张图（动图也一样）是回原片哪一帧去截的、凭的是哪一条规矩：`python3 tools/frames/grab_frames.py --where 4`，一张一行列出来。
 
 要留意的：
 

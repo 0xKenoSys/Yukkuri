@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """截图
 
-五种用法:
+六种用法:
     python3 tools/frames/grab_frames.py p04-1 75-131,137-217
         按 OCR 表截: 第 4 话 P1, 表里这几段序号. 文件名写回 OCR 表的"图片"列.
     python3 tools/frames/grab_frames.py p03 --at 00:09:11 --name p03_0166a
@@ -10,6 +10,8 @@
         第 2 集的台词表里用到、frames/ 里却没有的图, 照表补截回来.
     python3 tools/frames/grab_frames.py --check 2
         第 2 集用到的图, 照表里记的出处重截一遍 (不存盘), 和 frames/ 里现有的比. 手工补过行之后跑一遍.
+    python3 tools/frames/grab_frames.py --where 2
+        第 2 集用到的每张图回原片哪里去截、凭的是哪一条规矩 (见下面 --fill), 一张一行列出来. 只读表.
     python3 tools/frames/grab_frames.py --unshare 2
         第 2 集里和前面的句子共用一张图、画面其实不一样的行 (多是人物换了表情), 列出来. 加 --apply 才改表.
 
@@ -181,8 +183,9 @@ def grab_by_table(part, ranges, band_top, threshold, block, quality, dry):
         print(f"已写回 {os.path.relpath(table, common.ROOT)}")
 
 
-def sources(ep):
-    """这一集用到的每张图 -> (话, 秒): 该回哪一话的哪个时间点去截. 出处不全的图对应 None.
+def origins(ep):
+    """这一集用到的每张图 -> (话, 秒, 止, 凭什么): 该回哪一话的哪个时间点去截, 这个时间是照哪一条规矩得出来的.
+    "止"是出处那一句 (OCR 表里的那一句, 或者台词表里的那一行) 到哪一秒为止. 出处不全的图对应 None.
     只读表; 对视频只问一句帧率 (连续帧的时间要落在整帧上, 见 common.unfold), 原片不在也照样算."""
     _, rows = common.read_table(common.script_path(ep))
     rows = common.unfold(rows, fps_of)           # 填了"帧"的行展开成一帧一行: 每一帧各有各的文件名和时间
@@ -199,12 +202,66 @@ def sources(ep):
                 table = common.ocr_path(part)
                 ocr[part] = {int(r["序号"]): r for r in common.read_table(table)[1]} if os.path.exists(table) else {}
             if number in ocr[part]:
-                found[name] = (part, common.midpoint(ocr[part][number]))
+                found[name] = (part, common.midpoint(ocr[part][number]), common.parse_ts(ocr[part][number]["止"]),
+                               f"OCR 表第 {number} 句的中点")
                 continue
         if row.get("原话") and row.get("起") and row.get("止"):
-            found[name] = (row["原话"], common.midpoint(row))
+            found[name] = (row["原话"], common.midpoint(row), common.parse_ts(row["止"]),
+                           "台词表里头一个用它的那一行, 起止的中点" if row["起"] != row["止"] else
+                           "台词表里头一个用它的那一行, 起止填的就是这一帧")
         else:
             found[name] = None
+    return found
+
+
+def sources(ep):
+    """这一集用到的每张图 -> (话, 秒); 出处不全的图对应 None. --fill 和 --check 用的就是它 (origins 的前两样)."""
+    return {name: origin and origin[:2] for name, origin in origins(ep).items()}
+
+
+def where(ep, ask=None):
+    """--where: 这一集用到的每张图回哪里去截、凭的是哪一条规矩, 一张一行列出来. 只读表, 不碰 frames/.
+    ask: 话 -> 每秒几帧, 默认去问原片 (fps_of); 问得到的, 连是第几帧一起列."""
+    ask = ask or fps_of
+    out = []
+    for name, origin in origins(ep).items():
+        if origin is None:
+            out.append(f"{name}: 出处不全 (这一行的 原话 / 起 / 止 没填全)")
+            continue
+        part, seconds, _, why = origin
+        fps = ask(part)
+        frame = f" 第 {round(seconds * fps)} 帧" if fps else ""
+        frames = f", 从这一帧起连着取 {loop.count(name)} 帧" if common.is_loop(name) else ""
+        out.append(f"{name}: {part} {common.fmt_ts(seconds)}{frame}{frames}  ({why})")
+    for line in out:
+        print(line)
+    return out
+
+
+SLACK = 2         # 动图取的帧过了出处那一句的"止", 过出这么几帧以内不算: 表里的起止是隔几帧采一次样记下的, 本来就差着一两帧
+                  # (第四集 p06_0221_loop 过了一帧, 那一帧画面、字幕都还没换)
+
+
+def loops_too_long(ep, ask=None):
+    """这一集里取过了头的动图 -> 每张一句话.
+    动图从出处那一帧起连着取几帧 (loop.count). 取到的最后一帧要是已经过了出处那一句的"止", 那几帧里字幕就换过了
+    (画面多半也换了): 循环到头会跳一下. 只过了一两帧 (SLACK) 的不报. 出处的起止填的是同一个时间点的 (只记了一帧, 不知道这个画面到哪为止), 不查.
+    ask: 话 -> 每秒几帧, 默认去问原片 (fps_of). 原片不在这台机器上的那几话问不到, 不报."""
+    ask = ask or fps_of
+    found = []
+    for name, origin in origins(ep).items():
+        if origin is None or not common.is_loop(name):
+            continue
+        part, seconds, end, _ = origin
+        fps = ask(part)
+        if not fps or end <= seconds:
+            continue
+        first = round(seconds * fps)                             # 出处是第几帧
+        fit = int(end * fps - 1e-6) - first + 1                  # 从它起, "止"之前还有几帧
+        if loop.count(name) > fit + SLACK:
+            found.append(f"{name}: 取 {loop.count(name)} 帧, 从 {part} {common.fmt_ts(seconds)} 起, 到出处那一句的止 "
+                         f"({common.fmt_ts(end)}) 只有 {fit} 帧, 后面几帧里字幕已经换了. 少取几帧 (名字里写 _loop{max(fit, 1)}), "
+                         f"或者把这一行的起止改到画面稳住的那一段")
     return found
 
 
@@ -266,7 +323,7 @@ def clearly_better(here, others):
 def check(ep, quality):
     """--check: 照 --fill 的规矩把这一集用到的每张图重截一遍 (不存盘), 和 frames/ 里现有的比.
     对不上, 就是表里记的出处和这张图不是同一帧: 哪天 frames/ 丢了, --fill 补回来的会是另一帧.
-    连续帧的间隔合不成整数帧的行 (odd_steps) 也在这里一并报.
+    连续帧的间隔合不成整数帧的行 (odd_steps)、取过了头的动图 (loops_too_long) 也在这里一并报.
     返回要看的清单 (每条一句话)."""
     caps = {}
     same, wrong = 0, []
@@ -306,7 +363,7 @@ def check(ep, quality):
                          f"{'后' if k > 0 else '前'}面第 {abs(k)} 帧")
         else:
             same += 1
-    odd = odd_steps(ep)
+    odd = odd_steps(ep) + loops_too_long(ep)
     print(f"{ep}: {same} 张对得上, {len(wrong)} 张对不上")
     for line in wrong + odd:
         print("  !", line)
@@ -402,13 +459,14 @@ def unshare(ep, band_top, block, quality, apply):
 
 
 def main():
-    p = argparse.ArgumentParser(description="截图. 五种用法见文件开头.")
+    p = argparse.ArgumentParser(description="截图. 六种用法见文件开头.")
     p.add_argument("part", nargs="?", help="哪一话, 如 p04-1")
     p.add_argument("ranges", nargs="?", help="OCR 表里的序号范围, 如 41-43,54-59,68-237")
     p.add_argument("--at", help="只在这个时间点截一张, 写成 时:分:秒, 如 00:09:11")
     p.add_argument("--name", help="配合 --at: 存成的文件名, 不带扩展名, 如 p03_0166a")
     p.add_argument("--fill", metavar="集", help="按这一集的台词表, 把 frames/ 里缺的图补回来, 如 --fill 2")
     p.add_argument("--check", metavar="集", help="这一集用到的图, 照表里记的出处重截一遍, 和现有的比, 如 --check 2")
+    p.add_argument("--where", metavar="集", help="这一集用到的每张图回原片哪里去截、凭的是哪一条规矩, 列出来, 如 --where 2")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
     p.add_argument("--unshare", metavar="集", help="这一集里和前面的句子共用一张图、画面其实不一样的行, 如 --unshare 2")
     p.add_argument("--apply", action="store_true", help="配合 --unshare: 真的改表 (不加只列出来)")
@@ -422,6 +480,8 @@ def main():
         fill(common.ep_name(args.fill), args.quality)
     elif args.check:
         sys.exit(1 if check(common.ep_name(args.check), args.quality) else 0)
+    elif args.where:
+        where(common.ep_name(args.where))
     elif args.unshare:
         unshare(common.ep_name(args.unshare), args.band_top, args.block, args.quality, args.apply)
     elif not args.part:

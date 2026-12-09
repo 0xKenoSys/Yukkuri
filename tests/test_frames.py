@@ -1,4 +1,6 @@
 """tools/frames/grab_frames.py: 只测"读表、算出该去哪截"和"两张图是不是同一帧"的部分, 不碰视频"""
+import contextlib
+import io
 import unittest
 
 import helper
@@ -18,6 +20,12 @@ except (ImportError, SystemExit):        # 没装 opencv 或者 Pillow, 动图�
 
 OCR = ["话", "序号", "中文", "图片", "起", "止"]
 SCRIPT = ["类型", "中文", "图片", "原话", "原序号", "起", "止"]
+
+
+def quiet(run, *args):
+    """跑一个会往屏幕上打字的函数, 字不要, 只要它返回的东西."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return run(*args)
 
 
 @unittest.skipIf(grab_frames is None, "没装 opencv-python")
@@ -57,6 +65,39 @@ class Sources(helper.TempRepo):
             "p01_0001_loop.webp": ("p01", 11.0),
             "p01_0001a_loop.webp": ("p01", 13.0),
         })
+
+    def test_says_which_rule_gave_the_origin(self):
+        # --where: 每张图回哪里截、凭哪一条规矩; 问得到帧率的连第几帧一起说, 动图说连着取几帧
+        self.table("script/ep01.csv", SCRIPT, [
+            ["", "乙", "p01_0001.webp", "p01", "2", "00:00:12.000", "00:00:14.000"],
+            ["画面", "", "p01_0002a.webp", "p01", "", "00:00:20.000", "00:00:24.000"],
+            ["画面", "", "p01_0002b.webp", "p01", "", "00:00:30.000", "00:00:30.000"],
+            ["续", "乙", "p01_0002c_loop6.webp", "p01", "", "00:00:40.000", "00:00:42.000"],
+            ["画面", "", "p01_0002d.webp", "p01", "", "", ""],
+        ])
+        self.assertEqual(quiet(grab_frames.where, "ep01", lambda part: 20.0), [
+            "p01_0001.webp: p01 00:00:11.000 第 220 帧  (OCR 表第 1 句的中点)",
+            "p01_0002a.webp: p01 00:00:22.000 第 440 帧  (台词表里头一个用它的那一行, 起止的中点)",
+            "p01_0002b.webp: p01 00:00:30.000 第 600 帧  (台词表里头一个用它的那一行, 起止填的就是这一帧)",
+            "p01_0002c_loop6.webp: p01 00:00:41.000 第 820 帧, 从这一帧起连着取 6 帧  (台词表里头一个用它的那一行, 起止的中点)",
+            "p01_0002d.webp: 出处不全 (这一行的 原话 / 起 / 止 没填全)",
+        ])
+        self.assertIn("p01 00:00:11.000  (", quiet(grab_frames.where, "ep01")[0])   # 临时仓库里没有原片: 不说第几帧
+
+    def test_loop_that_runs_past_its_sentence(self):
+        # 每秒 20 帧. 动图从出处 (中点) 起连着取; 取到的帧过了出处那一句的"止"两帧以上才报
+        self.table("script/ep01.csv", SCRIPT, [
+            ["", "甲", "p01_0001_loop.webp", "p01", "1", "00:00:10.000", "00:00:12.000"],        # OCR 第 1 句 10-12 秒: 中点 11, 到止有 20 帧, 取 8 帧
+            ["续", "甲", "p01_0001a_loop.webp", "p01", "", "00:00:12.500", "00:00:13.100"],      # 中点 12.8, 到止 6 帧, 取 8 帧: 过了 2 帧, 不报
+            ["续", "甲", "p01_0001b_loop.webp", "p01", "", "00:00:14.000", "00:00:14.500"],      # 中点 14.25, 到止 5 帧, 取 8 帧: 过了 3 帧
+            ["续", "甲", "p01_0001c_loop16.webp", "p01", "", "00:00:15.000", "00:00:16.000"],    # 中点 15.5, 到止 10 帧, 取 16 帧
+            ["续", "甲", "p01_0001d_loop.webp", "p01", "", "00:00:17.000", "00:00:17.000"],      # 起止是同一个时间点: 不查
+        ])
+        found = grab_frames.loops_too_long("ep01", lambda part: 20.0)
+        self.assertEqual([line.split(":")[0] for line in found], ["p01_0001b_loop.webp", "p01_0001c_loop16.webp"])
+        self.assertIn("只有 5 帧", found[0])
+        self.assertIn("_loop10", found[1])
+        self.assertEqual(grab_frames.loops_too_long("ep01"), [])                # 临时仓库里没有原片
 
     def test_runs_are_unfolded(self):
         # 连续帧: 表里一行, 每一帧各有各的文件名, 时间从"起"按"帧"里写的间隔往后推
