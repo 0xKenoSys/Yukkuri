@@ -161,9 +161,9 @@ class Kinds(unittest.TestCase):
             self.assertEqual(len(common.kind_problems(row, before)), count, row)
 
     def test_readme_shows_the_same_table(self):
-        """README「哪种类型能填什么」那张表是照 common.KINDS 抄的: 两边要一样."""
+        """docs/开发手册.md「哪种类型能填什么」那张表是照 common.KINDS 抄的: 两边要一样."""
         shown, inside = {}, False
-        with open(os.path.join(helper.REPO, "README.md"), encoding="utf-8") as f:
+        with open(os.path.join(helper.REPO, "docs", "开发手册.md"), encoding="utf-8") as f:
             for line in f:
                 cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
                 if cells[:4] == ["类型", "中文", "图片", "帧"]:
