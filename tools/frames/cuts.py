@@ -6,6 +6,10 @@
         第 7 话这半分钟里, 画面 (字幕带以上) 和字幕带各在哪一帧变了, 一处一行, 带时间.
     python3 tools/frames/cuts.py p07 00:11:00 00:11:30 --sheet
         另外把每一处变完之后的那一帧拼成图, 存到 raw/ocr/_sheets/, 每格上面标着时间.
+    python3 tools/frames/cuts.py p07 --at 11:07.3 11:08 11:09.5
+        不找变化, 只把这几个时间点的帧拼成图. 列出来的变化要亲眼看一看、挑哪一帧来截的时候用.
+    python3 tools/frames/cuts.py p07 --at 11:07.3 11:08 --band
+        同上, 但只拼字幕带那一条, 一行一个时间点, 放大了看. 认 OCR 漏掉的字用.
 
 给手工补行用 (docs/开发手册.md「手工补一行」): 补一行要填"起""止", 截图要挑时间. 这里把一段里的变化一次列全:
     画面变了          镜头切了、人物换了表情. 补"画面"行、给台词配图, 时间取在它之后
@@ -30,6 +34,8 @@ import grab_frames
 GAP = 3           # 两处变化之间隔着不到这么几帧没变的, 算同一段"一直在变"
 ACROSS = 4        # 拼图一排几格
 WIDTH = 400       # 拼图里每格多宽 (像素)
+BAND_WIDTH = 1100 # --band 拼图里每条字幕带多宽 (像素)
+BAND_KEEP = 0.6   # --band 只留字幕带上面这么多 (字都在上半截, 下面是空的)
 
 
 def scan(frames, band_top=common.BAND_TOP, block=grab_frames.LIMIT):
@@ -101,19 +107,57 @@ def sheet(cap, moments, file):
     return True
 
 
+def band_sheet(cap, moments, file, band_top=common.BAND_TOP):
+    """moments 同 sheet. 只拼字幕带: 每个时间点一条, 从上往下排, 时间标在右上角."""
+    strips = []
+    for number, label in moments:
+        frame = next(read(cap, number, 1), None)
+        if frame is None:
+            continue
+        top = int(frame.shape[0] * band_top)
+        band = frame[top:top + int((frame.shape[0] - top) * BAND_KEEP)]
+        band = cv2.resize(band, (BAND_WIDTH, round(band.shape[0] * BAND_WIDTH / band.shape[1])), interpolation=cv2.INTER_CUBIC)
+        cv2.putText(band, label, (BAND_WIDTH - 200, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2, cv2.LINE_AA)
+        strips.append(band)
+    if not strips:
+        return False
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    cv2.imwrite(file, np.vstack(strips), [cv2.IMWRITE_JPEG_QUALITY, 88])
+    return True
+
+
+def moment_name(part, times, band):
+    """--at 拼出来的图叫什么: 话、头一个和末一个时间 (到十分之一秒), 只拼字幕带的多一个 band."""
+    stamp = lambda t: common.fmt_ts(common.parse_ts(t))[:10].replace(":", "").replace(".", "")
+    return f"at_{part}_{stamp(times[0])}-{stamp(times[-1])}{'_band' if band else ''}.jpg"
+
+
 def main():
     p = argparse.ArgumentParser(description="原片的一段里, 画面和字幕带在哪变了. 见文件开头.")
     p.add_argument("part", help="哪一话, 如 p07")
-    p.add_argument("start", help="从哪, 写成 时:分:秒, 如 00:11:00")
-    p.add_argument("end", help="到哪")
+    p.add_argument("start", nargs="?", help="从哪, 写成 时:分:秒, 如 00:11:00")
+    p.add_argument("end", nargs="?", help="到哪")
+    p.add_argument("--at", nargs="+", metavar="时间", help="不找变化, 只把这几个时间点的帧拼成图")
+    p.add_argument("--band", action="store_true", help="和 --at 一起用: 只拼字幕带, 放大了看")
     p.add_argument("--block", type=float, default=grab_frames.LIMIT, help="差得最大的那一小块超过这个数才算变了")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿")
     p.add_argument("--sheet", action="store_true", help="把每一处变完之后的那一帧拼成图")
     args = p.parse_args()
 
     part = common.part_name(args.part)
+    if bool(args.at) == bool(args.start and args.end):
+        sys.exit("给一种: 起和止两个时间, 或者 --at 几个时间点")
+    if args.band and not args.at:
+        sys.exit("--band 要和 --at 一起用")
     cap = grab_frames.open_video(part)
     fps = cap.get(cv2.CAP_PROP_FPS)
+    if args.at:
+        moments = [(round(common.parse_ts(t) * fps), common.fmt_ts(common.parse_ts(t))[3:]) for t in args.at]
+        file = common.path("raw", "ocr", "_sheets", moment_name(part, args.at, args.band))
+        if not (band_sheet if args.band else sheet)(cap, moments, file):
+            sys.exit("这几个时间点都读不到帧")
+        print(f"拼图: {os.path.relpath(file, common.ROOT)}")
+        return
     first, last = round(common.parse_ts(args.start) * fps), round(common.parse_ts(args.end) * fps)
     if last <= first:
         sys.exit("止要晚于起")
