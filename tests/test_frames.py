@@ -1,6 +1,7 @@
 """tools/frames/grab_frames.py 和 check_frames.py: 只测"读表、算出该去哪截"和"两张图是不是同一帧"的部分, 不碰视频"""
 import contextlib
 import io
+import os
 import unittest
 
 import helper
@@ -159,6 +160,64 @@ class Sources(helper.TempRepo):
 
     def test_ranges(self):
         self.assertEqual(grab_frames.parse_ranges("41-43, 54"), {41, 42, 43, 54})
+
+
+@unittest.skipIf(grab_frames is None, "没装 opencv-python")
+class Cropped(helper.TempRepo):
+    """--cropped: 要裁掉字幕带的行, 裁了会不会少东西. 图是现画的 (画法同 test_band.py), 照存图的压法存进 frames/"""
+
+    def setUp(self):
+        super().setUp()
+        import test_band
+        boxed = test_band.frame(box=test_band.BLUE)
+        pictures = {
+            "p01_0001.webp": boxed,                                             # 台词: 框是完整的
+            "p01_0002.webp": test_band.frame(box=test_band.BLUE, over=(120, 200)),   # 台词: 一只手伸进了框里
+            "p01_0002a.webp": test_band.frame(low=True),                        # 画面: 没有框, 整幅的画
+            "p01_0002b.webp": test_band.frame(),                                # 画面: 没有框, 那一截也是空的
+            "p01_0002c.webp": self.under(boxed),                                # 画面: 框底下透着密的线条
+            "p01_0002d.webp": test_band.frame(low=True),                        # 整帧: 不裁, 不查
+            "p01_0002e.webp": test_band.frame(low=True),                        # 画面: 和 0002a 一样, 可是记在豁免表里
+        }
+        for name, picture in pictures.items():
+            grab_frames.save(picture, name, 80)
+        self.table("script/ep01.csv", SCRIPT, [
+            ["", "“甲”", "p01_0001.webp", "p01", "1", "00:00:10.000", "00:00:12.000"],
+            ["", "“乙”", "p01_0002.webp", "p01", "2", "00:00:12.000", "00:00:14.000"],
+            ["", "“丙”", "p01_0002.webp", "p01", "3", "00:00:14.000", "00:00:16.000"],     # 共用上一句的图: 只列一次
+            ["画面", "", "p01_0002a.webp", "p01", "", "00:00:17.000", "00:00:17.000"],
+            ["画面", "", "p01_0002b.webp", "p01", "", "00:00:18.000", "00:00:18.000"],
+            ["画面", "", "p01_0002c.webp", "p01", "", "00:00:19.000", "00:00:19.000"],
+            ["整帧", "", "p01_0002d.webp", "p01", "", "00:00:20.000", "00:00:20.000"],
+            ["画面", "", "p01_0002e.webp", "p01", "", "00:00:21.000", "00:00:21.000"],
+            ["画面", "", "p01_0002f.webp", "p01", "", "00:00:22.000", "00:00:22.000"],     # frames/ 里没有这张图: 不查
+        ])
+
+    def under(self, frame):
+        """框身上画一排细的竖条, 比框身稍亮: 框后面的板子透出来的字."""
+        made = frame.copy()
+        made[156:196, 20:300:6] = made[156:196, 20:300:6] + 60
+        return made
+
+    def test_what_cropping_would_lose(self):
+        found = quiet(check_frames.cropped, "ep01", ["p01_0002e.webp"])
+        self.assertEqual(found, [("3", "p01_0002.webp", check_frames.ON_BOX),
+                                 ("5", "p01_0002a.webp", check_frames.NO_BOX),
+                                 ("7", "p01_0002c.webp", check_frames.UNDER_BOX)])
+
+    def test_under_the_box_only_for_stills(self):
+        # 带台词的行框上有字, 量不出底下透着什么: 不拿"框里细节多"去报
+        dense = self.under(check_frames.first_frame("p01_0001.webp"))
+        self.assertEqual(check_frames.lost_by_cropping(dense, "画面"), check_frames.UNDER_BOX)
+        self.assertIsNone(check_frames.lost_by_cropping(dense, ""))
+        self.assertIsNone(check_frames.lost_by_cropping(dense, "续"))
+
+    def test_exempt_table_is_read_from_the_real_standard(self):
+        # 表头写在 check_frames.CROP_TABLE; 文档里得有这张表, 不然记了豁免也读不到
+        import check_script
+        with open(os.path.join(helper.REPO, *check_script.STANDARD), encoding="utf-8") as f:
+            found = "| " + " | ".join(check_frames.CROP_TABLE) + " |" in f.read()
+        self.assertTrue(found, "docs/字幕校对标准.md 里没有表头是「裁掉也无妨的图 | 理由」的那张表")
 
 
 @unittest.skipIf(grab_frames is None, "没装 opencv-python")

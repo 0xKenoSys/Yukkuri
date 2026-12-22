@@ -8,6 +8,8 @@
         第 2 集用到的每张图回原片哪里去截、凭的是哪一条规矩, 一张一行列出来. 只读表.
     python3 tools/frames/check_frames.py --unshare 2
         第 2 集里和前面的句子共用一张图、画面其实不一样的行 (多是人物换了表情), 列出来. 加 --apply 才改表、存图.
+    python3 tools/frames/check_frames.py --cropped 2
+        第 2 集里要裁掉字幕带的行 (画面、台词、续), 裁了会少东西的, 列出来: 该不该改成"整帧", 看一眼. 只读 frames/ 里现成的图.
 
 往 frames/ 里写图的几样 (按表截、--at、--fill) 在 grab_frames.py; 每张图的出处怎么算 (origins) 也在那边, 这里借来用.
 
@@ -23,6 +25,8 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import band
+import check_script
 import common
 import loop
 from grab_frames import (LIMIT, fps_of, most_changed, open_video, origins, picture, read_frame, recompress, save,
@@ -270,11 +274,75 @@ def unshare(ep, band_top, block, quality, apply):
     return found
 
 
+CROP_TABLE = ("裁掉也无妨的图", "理由")       # 标准文档里的一张表: --cropped 列出来、看过了、就该裁的图, 记在那里往后不再列
+
+# --cropped 的三种说法
+NO_BOX = "没有字幕框, 裁掉的那一截里有画面"
+ON_BOX = "有东西压在字幕框上, 裁掉就把它切断了"
+UNDER_BOX = "字幕框底下透着字或密的线条 (多半是板子)"
+
+
+def first_frame(name):
+    """frames/ 里的一张图; 动图取第一帧. 没有或者读不了返回 None."""
+    file = common.frame_path(name)
+    if not os.path.exists(file):
+        return None
+    if common.is_loop(name):
+        frames = loop.decode(file)
+        return frames[0] if frames else None
+    return cv2.imread(file)
+
+
+def lost_by_cropping(frame, kind):
+    """这一帧给"类型"是 kind 的行用, 播放时裁掉字幕带会少什么 -> 一句说法; 不少东西返回 None. 认法都在 band.py.
+    框底下透着的东西只查"画面"行: 带台词的行框上有字, 量不出底下透着什么."""
+    what = band.what(frame)
+    if what == band.PICTURE:
+        return NO_BOX
+    if what == band.COVERED:
+        return ON_BOX
+    if kind == "画面" and what == band.BOXED and band.detail(frame) >= band.DENSE:
+        return UNDER_BOX
+    return None
+
+
+def cropped(ep, exempt=()):
+    """--cropped: 这一集里要裁掉字幕带的行, 裁了会少东西的 -> [(头一个用这张图的行号, 图片, 说法), ...].
+    查的是要演的"画面"、台词、"续" (这三种播放时只露出字幕带以上); "整帧"本来就不裁, 不查. 一张图几行共用的只列一次.
+    连续帧只看它的第一帧, 动图也是. exempt: 看过了、就该裁的图 (文件名), 不列.
+    认得出的只有三种 (见上面三句说法). 透过框看得见的人物下半身要不要露全, 机器判断不了 —— 每一句台词的框后面都有人;
+    那种仍由作者对着预览指."""
+    _, rows = common.read_table(common.script_path(ep))
+    seen, found, missing = set(exempt), [], 0
+    for row in common.number_lines(rows):
+        kind, name = row.get("类型") or "", row.get("图片") or ""
+        if kind not in ("", "续", "画面") or not name or name in seen:
+            continue
+        if kind != "画面" and not (row.get("中文") or "").strip():      # 留空的台词行不演
+            continue
+        seen.add(name)
+        frame = first_frame(name)
+        if frame is None:
+            missing += 1
+            continue
+        lost = lost_by_cropping(frame, kind)
+        if lost:
+            found.append((row["行"], name, lost))
+    print(f"{ep}: 要裁掉字幕带的图里, {len(found)} 张裁了会少东西" + (f"; 另有 {missing} 张 frames/ 里没有, 没查 (先 --fill)" if missing else ""))
+    for line, name, lost in found:
+        print(f"  第 {line} 行  {name}: {lost}")
+    if found:
+        print('该露全的, 把那一行的"类型"改成"整帧" (台词行改了就不出字了: 字留在"中文"里只作记录). 看过了、就该裁的, '
+              f'记进 docs/字幕校对标准.md 的"{CROP_TABLE[0]}"那张表, 往后不再列.')
+    return found
+
+
 def main():
-    p = argparse.ArgumentParser(description="核对截图. 三种用法见文件开头.")
+    p = argparse.ArgumentParser(description="核对截图. 几种用法见文件开头.")
     p.add_argument("--check", metavar="集", help="这一集用到的图, 照表里记的出处重截一遍, 和现有的比, 如 --check 2")
     p.add_argument("--where", metavar="集", help="这一集用到的每张图回原片哪里去截、凭的是哪一条规矩, 列出来, 如 --where 2")
     p.add_argument("--unshare", metavar="集", help="这一集里和前面的句子共用一张图、画面其实不一样的行, 如 --unshare 2")
+    p.add_argument("--cropped", metavar="集", help="这一集里要裁掉字幕带的行, 裁了会少东西的, 列出来, 如 --cropped 2")
     p.add_argument("--apply", action="store_true", help="配合 --unshare: 真的改表 (不加只列出来)")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
     p.add_argument("--block", type=float, default=LIMIT, help="差得最大的那一小块比这个少, 才当作同一画面")
@@ -287,6 +355,9 @@ def main():
         where(common.ep_name(args.where))
     elif args.unshare:
         unshare(common.ep_name(args.unshare), args.band_top, args.block, args.quality, args.apply)
+    elif args.cropped:
+        exempt = [name for name, _ in check_script.load_tables(common.path(*check_script.STANDARD), (CROP_TABLE,))]
+        cropped(common.ep_name(args.cropped), exempt)
     else:
         sys.exit(__doc__)
 
