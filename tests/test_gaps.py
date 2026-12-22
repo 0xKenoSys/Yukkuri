@@ -1,4 +1,4 @@
-"""找空当里没进表的画面 (tools/frames/gaps.py): 测算空当、认稳住的画面、认字幕框、挑哪些值得补. 帧是现画的, 不碰视频"""
+"""找空当里没进表的画面 (tools/frames/gaps.py): 测算空当、认稳住的画面、挑哪些值得补. 帧是现画的, 不碰视频. 认字幕框的测试在 test_band.py"""
 import unittest
 
 import helper
@@ -56,22 +56,19 @@ class Gaps(unittest.TestCase):
 class Frames(unittest.TestCase):
     """认画面: 现画的帧, 上面是画面, 下面 26% 是字幕带"""
 
-    def frame(self, grey=60, box=None, band=False):
-        """box: 画面里画一个这种颜色的方块 (没有就是空场景); band: 底下画上半透明的紫色字幕框."""
+    def frame(self, grey=60, box=None, band=False, low=False):
+        """box: 画面里画一个这种颜色的方块 (没有就是空场景); band: 底下画上字幕框 (一条色带, 顶上一条亮线);
+        low: 字幕带那一截里画上竖条 (整幅的画面: 板子一直铺到底)."""
         made = np.full((200, 320, 3), grey, np.uint8)
         if box is not None:
             made[40:100, 120:200] = box
+        if low:
+            made[150:, 20:300:8] = 255 - grey
+            made[150:, 21:300:8] = 255 - grey
         if band:
-            made[148:, :] = (150, 90, 140)                     # 蓝、绿、红: 蓝和红都比绿高出一截
+            made[148:, :] = (150, 90, 140)
+            made[149, :] = (235, 225, 235)
         return made
-
-    def test_has_band(self):
-        self.assertTrue(gaps.has_band(self.frame(band=True)))
-        self.assertFalse(gaps.has_band(self.frame()))
-        self.assertFalse(gaps.has_band(self.frame(grey=250)))  # 白底的骰子板
-        red = self.frame()
-        red[:] = (20, 20, 200)                                  # 整幅红云: 红高, 蓝不高, 不是字幕框
-        self.assertFalse(gaps.has_band(red))
 
     def test_is_dark(self):
         self.assertTrue(gaps.is_dark(self.frame(grey=4)))
@@ -96,7 +93,7 @@ class Frames(unittest.TestCase):
 
     def test_pick(self):
         talk = self.frame(box=(40, 200, 240), band=True)       # 前一行台词用的画面
-        board = self.frame(grey=230, box=(0, 0, 0))            # 骰子板: 整幅的, 没有字幕框
+        board = self.frame(grey=230, box=(0, 0, 0), low=True)  # 骰子板: 整幅的, 没有字幕框, 一直铺到底
         scene = self.frame(box=(40, 40, 240), band=True)       # 另一个镜头, 带着空的字幕框
         black = self.frame(grey=2)
         frames = [talk] * 12 + [board] * 24 + [black] * 12 + [scene] * 12 + [scene] * 12
@@ -104,6 +101,20 @@ class Frames(unittest.TestCase):
         # 和前一行一样的不列, 全黑的不列, 同一个镜头只列一次; 骰子板是整帧, 带字幕框的是画面
         self.assertEqual([(a, b, kind) for a, b, kind, _ in found], [(12, 35, "整帧"), (48, 71, "画面")])
         self.assertEqual(found[0][3], 1000)                    # 稳了 24 帧, 每秒 24 帧: 停 1 秒
+
+    def test_kind_goes_by_what_cropping_would_lose(self):
+        talk = self.frame(box=(40, 200, 240), band=True)
+        hand = self.frame(box=(40, 40, 240), band=True)
+        hand[120:185, 120:200] = 0                             # 有框, 可一只手伸进了框里: 裁掉就把手切断了
+        plain = self.frame(grey=230, box=(0, 0, 0))            # 没有框, 字幕带那一截也是空的: 裁不裁一样
+        found = gaps.pick([hand] * 12 + [plain] * 12, 24, [talk])
+        self.assertEqual([kind for _, _, kind, _ in found], ["整帧", "画面"])
+
+    def test_no_box_but_same_as_neighbour_once_cropped(self):
+        # 前一行的画面, 字幕框收了之后又停了一会儿: 裁掉字幕带和前一行是同一张, 不用补
+        talk = self.frame(box=(40, 200, 240), band=True)
+        after = self.frame(box=(40, 200, 240))
+        self.assertEqual(gaps.pick([after] * 12, 24, [talk]), [])
 
 
 @unittest.skipIf(gaps is None, "没装 opencv-python")

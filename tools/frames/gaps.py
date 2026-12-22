@@ -17,9 +17,10 @@
     空当      相邻两行, 同一话, 后一行的"起"比前一行结束的时间晚 --least 秒以上. 连续帧那一行结束在它最后一帧.
     稳住      空当里连着 STEADY 帧画面没动 (前后两帧差得最大的那一小块不到 MOVE), 而且头尾没有慢慢变亮变暗.
               淡入淡出、镜头在摇、人在走的那些帧不算; 它们要做成连续帧, 用 cuts.py 看.
-    不列的    近乎全黑的; 带着字幕框、画面又和前一行或后一行一样的 (那是台词前后空着的字幕框, 表里已经有这张图了);
+    不列的    近乎全黑的; 要裁掉字幕带、裁完又和前一行或后一行一样的 (多是台词前后空着的字幕框, 表里已经有这张图了);
               和刚列出的上一处一样的.
-    哪种类型  画面上没有字幕框的 (骰子板这类整幅的) 建议"整帧", 有字幕框的建议"画面".
+    哪种类型  裁掉字幕带会少东西的建议"整帧": 没有字幕框、那一截是画面的 (骰子板这类整幅的), 有东西压在框上的.
+              其余的建议"画面". 字幕框怎么认见 band.py (认框的上沿, 不认颜色).
     停多久    照它在原片里稳住的时间, 最短 400 毫秒, 最长 2 秒, 凑到 50 毫秒.
 
 只列不改: 列出来的不一定都要. 要哪几处, 照打印出来的命令用 add_row.py 补, 从下往上补 (插了一行, 它下面各行的行号都加一).
@@ -34,6 +35,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import band
 import common
 import cuts
 import grab_frames
@@ -45,21 +47,6 @@ FADE = 12.0       # 一段的头一帧和末一帧整幅平均差出这个数, �
 DARK = 10.0       # 整幅平均比这个暗、最亮的地方也不到 DARK_PEAK, 当作全黑
 DARK_PEAK = 60
 SHOW = (400, 2000)  # 建议的"时长", 最短和最长 (毫秒)
-
-# 字幕框是一条半透明的紫色: 蓝和红都比绿高出一截. 数是在 p09 上量的 —— 有框的帧里这样的像素占七成半以上
-# (框后面是黑底、红底、白底都一样), 没框的 (骰子板、对决画面、空场景) 不到一成; 只有墙是紫的那几处到四成.
-BAND_BLUE, BAND_RED = 15, 8       # 蓝、红各比绿高出多少才算紫
-BAND_SHARE = 0.6                  # 字幕带里这样的像素占到这么多, 算有字幕框
-BAND_EDGE = 6                     # 量的时候四边各让开几个像素 (框的描边、画面的黑边)
-
-
-def has_band(frame, band_top=common.BAND_TOP):
-    """这一帧上有没有字幕框."""
-    top = int(frame.shape[0] * band_top) + BAND_EDGE
-    band = frame[top:frame.shape[0] - BAND_EDGE, BAND_EDGE:frame.shape[1] - BAND_EDGE].astype(np.int16)
-    blue, green, red = band[..., 0], band[..., 1], band[..., 2]
-    return float(((blue > green + BAND_BLUE) & (red > green + BAND_RED)).mean()) > BAND_SHARE
-
 
 def is_dark(frame):
     return float(frame.mean()) < DARK and int(frame.max()) < DARK_PEAK
@@ -117,15 +104,15 @@ def pick(frames, fps, neighbours):
         frame = frames[(first + end) // 2]
         if is_dark(frame):
             continue
-        band = has_band(frame)
-        if band and any(same(frame, n) for n in neighbours):
+        kind = "整帧" if band.needs_whole(frame) else "画面"
+        if kind == "画面" and any(same(frame, n) for n in neighbours):
             last = frame
             continue
         if last is not None and grab_frames.most_changed(*(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.int16)
                                                            for f in (frame, last))) < grab_frames.LIMIT:
             continue
         last = frame
-        found.append((first, end, "画面" if band else "整帧", show_for((end - first + 1) / fps)))
+        found.append((first, end, kind, show_for((end - first + 1) / fps)))
     return found
 
 
