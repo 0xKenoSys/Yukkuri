@@ -3,7 +3,7 @@
 
     python3 tools/frames/check_frames.py --check 2
         第 2 集用到的图, 照表里记的出处重截一遍 (不存盘), 和 frames/ 里现有的比. 手工补过行之后跑一遍.
-        连续帧的间隔合不成整数帧的行、取过了头的动图也在这里一并报.
+        连续帧的间隔合不成整数帧的行、最后一帧换了镜头的连续帧、取过了头的动图也在这里一并报.
     python3 tools/frames/check_frames.py --where 2
         第 2 集用到的每张图回原片哪里去截、凭的是哪一条规矩, 一张一行列出来. 只读表.
     python3 tools/frames/check_frames.py --unshare 2
@@ -101,7 +101,7 @@ def clearly_better(here, others):
 def check(ep, quality):
     """--check: 照 --fill 的规矩把这一集用到的每张图重截一遍 (不存盘), 和 frames/ 里现有的比.
     对不上, 就是表里记的出处和这张图不是同一帧: 哪天 frames/ 丢了, --fill 补回来的会是另一帧.
-    连续帧的间隔合不成整数帧的行 (odd_steps)、取过了头的动图 (loops_too_long) 也在这里一并报.
+    连续帧的间隔合不成整数帧的行 (odd_steps)、最后一帧换了镜头的连续帧 (runs_past_cut)、取过了头的动图 (loops_too_long) 也在这里一并报.
     返回要看的清单 (每条一句话)."""
     caps = {}
     same, wrong = 0, []
@@ -141,7 +141,7 @@ def check(ep, quality):
                          f"{'后' if k > 0 else '前'}面第 {abs(k)} 帧")
         else:
             same += 1
-    odd = odd_steps(ep) + loops_too_long(ep)
+    odd = odd_steps(ep) + runs_past_cut(ep) + loops_too_long(ep)
     print(f"{ep}: {same} 张对得上, {len(wrong)} 张对不上")
     for line in wrong + odd:
         print("  !", line)
@@ -164,6 +164,40 @@ def odd_steps(ep, ask=None):
             near = max(1, round(step * fps / 1000))
             found.append(f'第 {row["行"]} 行: "帧"里的间隔 {step} 毫秒合不成整数帧 ({row["原话"]} 每秒 {fps:g} 帧, '
                          f'一帧 {1000 / fps:.1f} 毫秒), 取到的帧隔得忽远忽近. 隔 {near} 帧是 {round(near * 1000 / fps)} 毫秒')
+    return found
+
+
+CUT = 40.0        # 连续帧的最后一帧和前一帧整幅平均差出这个数, 而且 ...
+CUT_TIMES = 3     # ... 是前面各帧之间最大差距的这么多倍以上, 算换了镜头. 是量出来的 (2026-12, 前十集的 48 段):
+                  # 第九集妖梦眼睛变色那两段多取一帧, 末帧落到下一个镜头的大厅上: 末一步差 113, 前面各步不到 4.
+                  # 没取过头的 48 段里末一步最大的: 画面一直在晃的 68 (前面最大 42, 不到 2 倍), 其余都在 32 以下.
+
+
+def cut_at_end(steps):
+    """steps: 一段连续帧里相邻两帧整幅平均差多少, 按先后. 最后一步是不是换了镜头 (前面一直小动, 末了猛地一跳).
+    只有两帧的段 (一步) 没有"前面"可比, 不认."""
+    return len(steps) >= 2 and steps[-1] > CUT and steps[-1] > CUT_TIMES * max(steps[:-1])
+
+
+def runs_past_cut(ep, ask=None):
+    """这一集里取过了头的连续帧 -> 每行一句话.
+    一段连续帧取的是一个动作. 帧数多填了一个, 最后一帧就落到下一个镜头上: 动作演完闪一下别的画面.
+    认法见 cut_at_end. 只认"末一帧猛地换了画面"; 末尾几帧慢慢暗下去的 (淡出) 认不出, 那种要看图.
+    ask: 话 -> 每秒几帧, 默认去问原片 (fps_of). 原片不在这台机器上的那几话不查."""
+    ask = ask or fps_of
+    _, rows = common.read_table(common.script_path(ep))
+    caps, found = {}, []
+    for row in common.number_lines(rows):
+        m = common.RUN.fullmatch((row.get("帧") or "").strip())
+        if not m or common.run_problem(row) or not ask(row["原话"]):
+            continue
+        cap = caps.setdefault(row["原话"], open_video(row["原话"]))
+        frames = [read_frame(cap, common.parse_ts(f["起"])) for f in common.unfold([row], ask)]
+        grey = [cv2.cvtColor(f, cv2.COLOR_BGR2GRAY).astype(np.int16) for f in frames if f is not None]
+        steps = [float(np.abs(b - a).mean()) for a, b in zip(grey, grey[1:])]
+        if len(grey) == len(frames) and cut_at_end(steps):
+            found.append(f'第 {row["行"]} 行: 连续帧的最后一帧换了镜头 (和前一帧整幅差 {steps[-1]:.0f}, 前面各帧之间最多差 '
+                         f'{max(steps[:-1]):.0f}). 少取一帧: "帧"的头一个数改成 {int(m.group(1)) - 1}')
     return found
 
 

@@ -61,7 +61,7 @@ def name_for(rows, at, part, taken):
     return common.frame_name(part, base, letter)[:-len(".webp")]
 
 
-def add(ep, after, start, end, kind="", text=None, ms="", color="", run="", part="", dry=False, grab=True):
+def add(ep, after, start, end, kind="", text=None, ms="", color="", run="", part="", dry=False, grab=True, note=""):
     """在 ep 的第 after 行后面插一行, 返回 (新行的行号, 新行). 填得不对就停下, 什么都不动.
     grab=False 只改表不截图 (测试用)."""
     table = common.script_path(ep)
@@ -82,7 +82,7 @@ def add(ep, after, start, end, kind="", text=None, ms="", color="", run="", part
 
     cells = {"集": str(int(ep[2:])), "类型": kind, "中文": text, "图片": name_for(rows, at, part, taken_names()) + ".webp",
              "时长": str(ms or ""), "原话": part, "起": common.fmt_ts(common.parse_ts(start)),
-             "止": common.fmt_ts(common.parse_ts(end)), "字色": color, "帧": run}
+             "止": common.fmt_ts(common.parse_ts(end)), "字色": color, "帧": run, "备注": note}
     missing = [k for k, v in cells.items() if v and k not in fields]
     if missing:
         sys.exit(f"这张表里没有这几列: {'、'.join(missing)}")
@@ -115,6 +115,7 @@ def main():
     p.add_argument("--ms", help='"时长": 停多少毫秒')
     p.add_argument("--color", default="", help='"字色"')
     p.add_argument("--run", default="", help='"帧": 连续帧, 如 9/208/208 (要和 --at 一起用)')
+    p.add_argument("--note", default="", help='"备注": 给人看的一句话, 如这段连续帧的节拍是怎么定的')
     p.add_argument("--part", default="", help="哪一话; 不给就照上面那一行的")
     p.add_argument("--dry", action="store_true", help="只说打算怎么做, 不动表, 不截图")
     args = p.parse_args()
@@ -122,8 +123,8 @@ def main():
         sys.exit("时间给一种: --at 一个时间, 或者 --from 和 --to 两个")
     start, end = (args.at, args.at) if args.at else (args.start, args.end)
     number, row = add(common.ep_name(args.ep), args.after, start, end, args.kind, args.text, args.ms, args.color,
-                      args.run, args.part, args.dry)
-    shown = "  ".join(f"{k}={row[k]}" for k in ("类型", "中文", "图片", "时长", "原话", "起", "止", "帧") if row.get(k))
+                      args.run, args.part, args.dry, note=args.note)
+    shown = "  ".join(f"{k}={row[k]}" for k in ("类型", "中文", "图片", "时长", "原话", "起", "止", "帧", "备注") if row.get(k))
     print(("打算插成" if args.dry else "已插成") + f"第 {number} 行: {shown}")
 
 

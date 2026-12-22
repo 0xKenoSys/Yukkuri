@@ -111,6 +111,22 @@ class Sources(helper.TempRepo):
             "p01_0001a_03.webp": ("p01", 10.4),
         })
 
+    def test_cut_at_end(self):
+        # 一段连续帧的最后一帧换没换镜头: 前面一直小动, 末了猛地一跳才算
+        cut = check_frames.cut_at_end
+        self.assertTrue(cut([2, 2, 2, 2, 3, 113]))            # 眼睛变色多取了一帧, 落到大厅上
+        self.assertFalse(cut([2, 2, 2, 2, 3]))                # 少取一帧就好了
+        self.assertFalse(cut([25, 42, 30, 68]))               # 画面一直在晃: 末一步大, 可前面也大
+        self.assertFalse(cut([8, 8, 9, 31]))                  # 跳得不够大
+        self.assertFalse(cut([113]))                          # 只有两帧, 没有"前面"可比
+        self.assertFalse(cut([]))
+
+    def test_runs_past_cut_needs_the_video(self):
+        self.table("script/ep01.csv", SCRIPT + ["时长", "帧"], [
+            ["画面", "", "p01_0001a.webp", "p01", "", "00:00:10.000", "00:00:10.000", "", "9/208/208"],
+        ])
+        self.assertEqual(check_frames.runs_past_cut("ep01"), [])                # 临时仓库里没有原片: 不查, 也不出错
+
     def test_step_that_is_not_whole_frames(self):
         # 每秒 24 帧的片子里隔 200 毫秒是 4.8 帧: 报出来. 隔 208 (5 帧) 的、问不到帧率的不报
         self.table("script/ep01.csv", SCRIPT + ["时长", "帧"], [

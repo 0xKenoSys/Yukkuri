@@ -14,7 +14,7 @@ try:
 except ImportError:                      # 这台机器没装 opencv, 这两个本来也跑不了
     cuts = row_sheet = None
 
-COLS = ["集", "类型", "中文", "图片", "时长", "原话", "原序号", "起", "止", "字色", "帧"]
+COLS = ["集", "类型", "中文", "图片", "时长", "原话", "原序号", "起", "止", "字色", "帧", "备注"]
 
 
 @unittest.skipIf(cuts is None, "没装 opencv-python")
@@ -59,8 +59,8 @@ class AddRow(helper.TempRepo):
     def setUp(self):
         super().setUp()
         self.table("script/ep01.csv", COLS, [
-            ["1", "", "“甲”", "p01_0001.webp", "", "p01", "1", "00:00:10.000", "00:00:12.000", "白", ""],
-            ["1", "", "“乙”", "p01_0002.webp", "", "p01", "2", "00:00:12.000", "00:00:14.000", "白", ""],
+            ["1", "", "“甲”", "p01_0001.webp", "", "p01", "1", "00:00:10.000", "00:00:12.000", "白", "", ""],
+            ["1", "", "“乙”", "p01_0002.webp", "", "p01", "2", "00:00:12.000", "00:00:14.000", "白", "", ""],
         ])
 
     def rows(self):
@@ -103,6 +103,12 @@ class AddRow(helper.TempRepo):
         self.add(3, "00:00:20.0", "00:00:20.0", kind="画面", run="9/200/200", ms="800")
         self.assertEqual(self.rows()[2]["帧"], "9/200/200")
         self.assertIsNone(common.run_problem(self.rows()[2]))
+
+    def test_note(self):
+        self.add(3, "00:00:20.0", "00:00:20.0", kind="画面", run="9/200/200", note="隔 4 帧取, 同速")
+        self.assertEqual(self.rows()[2]["备注"], "隔 4 帧取, 同速")
+        self.add(2, "00:00:12.5", "00:00:12.5", kind="画面")           # 不给就空着
+        self.assertEqual(self.rows()[1]["备注"], "")
 
     def test_wrong_input_changes_nothing(self):
         before = self.rows()
