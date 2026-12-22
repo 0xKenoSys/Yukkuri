@@ -5,7 +5,7 @@
 
 不单独跑. 在台词表里把那一行的"图片"改个名, 扩展名前面加 _loop:
     p06_0023.webp -> p06_0023_loop.webp
-再跑 grab_frames.py --fill <集>: 它见到 _loop 的名字, 就到这里来取帧、存图. --check 也认得.
+再跑 grab_frames.py --fill <集>: 它见到 _loop 的名字, 就到这里来取帧、存图. check_frames.py --check 也认得.
 
 取哪几帧: 出处的规矩和单帧的图一样 (见 grab_frames.py 开头), 从那一帧起连着取 FRAMES 帧.
 所以从出处那一帧往后的 FRAMES 帧里, 除了在抖的那一处, 画面不能换; 换了, 循环到头会跳一下.
@@ -82,7 +82,7 @@ def save(frames, name, fps, quality):
 
 def distance(have, frames, quality):
     """现成的动图和原片里连着的几帧差多少 (平均每个像素); 比不了返回 None.
-    和 grab_frames.distance 是一个道理: 刚取出来的几帧先照同样的压法压一遍再比, 同一段、同一台机器上是 0."""
+    和 check_frames.distance 是一个道理: 刚取出来的几帧先照同样的压法压一遍再比, 同一段、同一台机器上是 0."""
     if not have or not frames or len(have) != len(frames) or have[0].shape != frames[0].shape:
         return None
     again = decode(encode(frames, 20, quality))          # 每帧停多久不影响画面, 随便给一个

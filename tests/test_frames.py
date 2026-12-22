@@ -1,4 +1,4 @@
-"""tools/frames/grab_frames.py: 只测"读表、算出该去哪截"和"两张图是不是同一帧"的部分, 不碰视频"""
+"""tools/frames/grab_frames.py 和 check_frames.py: 只测"读表、算出该去哪截"和"两张图是不是同一帧"的部分, 不碰视频"""
 import contextlib
 import io
 import unittest
@@ -9,6 +9,7 @@ try:
     import cv2
     import numpy as np
     import grab_frames
+    import check_frames
 except ImportError:                      # 这台机器没装 opencv, 截图本来也跑不了
     grab_frames = None
 
@@ -75,14 +76,14 @@ class Sources(helper.TempRepo):
             ["续", "乙", "p01_0002c_loop6.webp", "p01", "", "00:00:40.000", "00:00:42.000"],
             ["画面", "", "p01_0002d.webp", "p01", "", "", ""],
         ])
-        self.assertEqual(quiet(grab_frames.where, "ep01", lambda part: 20.0), [
+        self.assertEqual(quiet(check_frames.where, "ep01", lambda part: 20.0), [
             "p01_0001.webp: p01 00:00:11.000 第 220 帧  (OCR 表第 1 句的中点)",
             "p01_0002a.webp: p01 00:00:22.000 第 440 帧  (台词表里头一个用它的那一行, 起止的中点)",
             "p01_0002b.webp: p01 00:00:30.000 第 600 帧  (台词表里头一个用它的那一行, 起止填的就是这一帧)",
             "p01_0002c_loop6.webp: p01 00:00:41.000 第 820 帧, 从这一帧起连着取 6 帧  (台词表里头一个用它的那一行, 起止的中点)",
             "p01_0002d.webp: 出处不全 (这一行的 原话 / 起 / 止 没填全)",
         ])
-        self.assertIn("p01 00:00:11.000  (", quiet(grab_frames.where, "ep01")[0])   # 临时仓库里没有原片: 不说第几帧
+        self.assertIn("p01 00:00:11.000  (", quiet(check_frames.where, "ep01")[0])   # 临时仓库里没有原片: 不说第几帧
 
     def test_loop_that_runs_past_its_sentence(self):
         # 每秒 20 帧. 动图从出处 (中点) 起连着取; 取到的帧过了出处那一句的"止"两帧以上才报
@@ -93,11 +94,11 @@ class Sources(helper.TempRepo):
             ["续", "甲", "p01_0001c_loop16.webp", "p01", "", "00:00:15.000", "00:00:16.000"],    # 中点 15.5, 到止 10 帧, 取 16 帧
             ["续", "甲", "p01_0001d_loop.webp", "p01", "", "00:00:17.000", "00:00:17.000"],      # 起止是同一个时间点: 不查
         ])
-        found = grab_frames.loops_too_long("ep01", lambda part: 20.0)
+        found = check_frames.loops_too_long("ep01", lambda part: 20.0)
         self.assertEqual([line.split(":")[0] for line in found], ["p01_0001b_loop.webp", "p01_0001c_loop16.webp"])
         self.assertIn("只有 5 帧", found[0])
         self.assertIn("_loop10", found[1])
-        self.assertEqual(grab_frames.loops_too_long("ep01"), [])                # 临时仓库里没有原片
+        self.assertEqual(check_frames.loops_too_long("ep01"), [])                # 临时仓库里没有原片
 
     def test_runs_are_unfolded(self):
         # 连续帧: 表里一行, 每一帧各有各的文件名, 时间从"起"按"帧"里写的间隔往后推
@@ -117,19 +118,19 @@ class Sources(helper.TempRepo):
             ["画面", "", "p01_0001b.webp", "p01", "", "00:00:20.000", "00:00:20.000", "", "9/208/208"],
             ["画面", "", "p01_0001c.webp", "p01", "", "00:00:30.000", "00:00:30.000", "", "三帧"],
         ])
-        found = grab_frames.odd_steps("ep01", lambda part: 24.0)
+        found = check_frames.odd_steps("ep01", lambda part: 24.0)
         self.assertEqual(len(found), 1)
         self.assertIn("第 2 行", found[0])
         self.assertIn("208", found[0])                                        # 顺带说该填多少
-        slow = grab_frames.odd_steps("ep01", lambda part: 20.0)               # 每秒 20 帧: 200 合 4 帧, 208 不合
+        slow = check_frames.odd_steps("ep01", lambda part: 20.0)               # 每秒 20 帧: 200 合 4 帧, 208 不合
         self.assertEqual(len(slow), 1)
         self.assertIn("第 3 行", slow[0])
-        self.assertEqual(grab_frames.odd_steps("ep01", lambda part: None), [])
-        self.assertEqual(grab_frames.odd_steps("ep01"), [])                    # 临时仓库里没有原片
+        self.assertEqual(check_frames.odd_steps("ep01", lambda part: None), [])
+        self.assertEqual(check_frames.odd_steps("ep01"), [])                    # 临时仓库里没有原片
 
     def test_which_rows_share_a_picture(self):
         row = lambda **cells: {**{"类型": "", "中文": "甲", "图片": "p01_0001.webp", "原话": "p01", "原序号": "3", "帧": ""}, **cells}
-        self.assertEqual(grab_frames.shared(row()), "p01_0003.webp")           # 用着第 1 句的图: 它自己的该叫这个
+        self.assertEqual(check_frames.shared(row()), "p01_0003.webp")           # 用着第 1 句的图: 它自己的该叫这个
         for cells in (dict(原序号="1"),                      # 就是它自己的图
                       dict(原序号=""),                       # 手工补的行
                       dict(图片="p01_0001a.webp"),           # 手工补的图
@@ -138,7 +139,7 @@ class Sources(helper.TempRepo):
                       dict(类型="续"), dict(类型="整帧"),
                       dict(中文=""),                         # 不演的行
                       dict(原话="p02"), dict(图片="")):
-            self.assertIsNone(grab_frames.shared(row(**cells)), cells)
+            self.assertIsNone(check_frames.shared(row(**cells)), cells)
 
     def test_ranges(self):
         self.assertEqual(grab_frames.parse_ranges("41-43, 54"), {41, 42, 43, 54})
@@ -163,11 +164,11 @@ class SameFrame(unittest.TestCase):
 
     def test_distance(self):
         have = self.stored(self.frame())
-        self.assertEqual(grab_frames.distance(have, self.frame(), 80), 0)             # 同一帧, 同一个压法
-        self.assertGreater(grab_frames.distance(have, self.frame(moved=6), 80), 1)    # 动作里的下一帧
-        self.assertIsNone(grab_frames.distance(None, self.frame(), 80))
-        self.assertIsNone(grab_frames.distance(have, None, 80))
-        self.assertIsNone(grab_frames.distance(have[:60], self.frame(), 80))          # 尺寸不一样
+        self.assertEqual(check_frames.distance(have, self.frame(), 80), 0)             # 同一帧, 同一个压法
+        self.assertGreater(check_frames.distance(have, self.frame(moved=6), 80), 1)    # 动作里的下一帧
+        self.assertIsNone(check_frames.distance(None, self.frame(), 80))
+        self.assertIsNone(check_frames.distance(have, None, 80))
+        self.assertIsNone(check_frames.distance(have[:60], self.frame(), 80))          # 尺寸不一样
 
     def test_small_change_shows_in_one_block(self):
         # 人物只动了眼和嘴: 整幅平均几乎看不出, 差得最大的那一小块却很明显
@@ -182,7 +183,7 @@ class SameFrame(unittest.TestCase):
         self.assertEqual(grab_frames.picture(calm).shape[0], int(120 * 0.74))  # 只比字幕带以上
 
     def test_clearly_better(self):
-        better = grab_frames.clearly_better
+        better = check_frames.clearly_better
         self.assertEqual(better(0.0, {}), 0)                                  # 一模一样, 用不着看别的帧
         self.assertEqual(better(3.1, {-1: 0.0, 1: 4.2}), -1)                  # 表里记晚了一帧
         self.assertEqual(better(2.6, {-1: 3.9, 1: 1.5, 2: 4.0}), 1)           # 换了机器压法不同, 仍然看得出记早了一帧
