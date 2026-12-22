@@ -157,7 +157,7 @@ def main():
             fps = cap.get(cv2.CAP_PROP_FPS)
             moments = [(round((start + end) / 2 * fps), f"#{n} L{line} {common.fmt_ts(start)[3:10]} {'F' if kind == '整帧' else 'P'}")
                        for n, (line, where, start, end, kind, _) in enumerate(found, 1) if where == part]
-            file = common.path("raw", "ocr", "_sheets", f"gaps_{ep}_{part}.jpg")
+            file = common.sheet_path(f"gaps_{ep}_{part}.jpg")
             if moments and cuts.sheet(cap, moments, file):
                 files.append(os.path.relpath(file, common.ROOT))
         print("拼图 (每格: 编号 第几行后 时间, F 整帧 / P 画面): " + "、".join(files))

@@ -8,6 +8,9 @@
         第 2 集用到的每张图回原片哪里去截、凭的是哪一条规矩, 一张一行列出来. 只读表.
     python3 tools/frames/check_frames.py --unshare 2
         第 2 集里和前面的句子共用一张图、画面其实不一样的行 (多是人物换了表情), 列出来. 加 --apply 才改表、存图.
+    python3 tools/frames/check_frames.py --orphans
+        frames/ 里哪一集的台词表都没用到的图 (反复换帧留下的), 按话数出来. 后面可以跟话的名字只看那几话: --orphans p09 p11.
+        加 --apply 才动: 挪到 frames/_unused/<话>/, 不删.
     python3 tools/frames/check_frames.py --cropped 2
         第 2 集里要裁掉字幕带的行 (画面、台词、续), 裁了会少东西的, 列出来: 该不该改成"整帧", 看一眼. 只读 frames/ 里现成的图.
 
@@ -18,6 +21,7 @@
 把那一行的"起""止"改到对得上为止 (单帧的, 两格都填那一帧的时间).
 """
 import argparse
+import glob
 import os
 import sys
 
@@ -274,6 +278,41 @@ def unshare(ep, band_top, block, quality, apply):
     return found
 
 
+def orphans(parts=None, apply=False):
+    """--orphans: frames/ 里哪一集的台词表都没用到的图 -> {话: [文件名, ...]}; apply 为真就挪到 frames/_unused/<话>/.
+    用到 = 某一集台词表的"图片"里填着 (连续帧展开来的每一帧都算). 表里删了行、换了帧, 原来那张图就留在 frames/ 里没人用了:
+    不碍成品 (导出只拿用到的), 但重建截图、换电脑时分不清哪些有用.
+    只看已经有台词表在用的话: 还没有哪一集用到的话 (刚按 OCR 表截完图、台词表还没起) 整个不动, 数一下张数.
+    parts: 只看这几话, None 是全看. 挪走的图要用回来, 从 _unused/ 挪回去, 或者在表里填上名字跑 --fill 重截."""
+    used = set()
+    for table in glob.glob(common.path("script", "ep[0-9][0-9].csv")):
+        used |= {row.get("图片") or "" for row in common.unfold(common.read_table(table)[1])}
+    in_use = {m.group(1) for m in map(common.FRAME.fullmatch, used) if m}
+    found, idle = {}, {}
+    for folder in sorted(glob.glob(common.path("frames", "*"))):
+        part = os.path.basename(folder)
+        if not common.PART.fullmatch(part) or (parts and part not in parts):
+            continue
+        names = sorted(os.path.basename(f) for f in glob.glob(os.path.join(folder, "*.webp")))
+        if part not in in_use:
+            idle[part] = len(names)
+            continue
+        spare = [name for name in names if name not in used]
+        if spare:
+            found[part] = spare
+    total = sum(len(names) for names in found.values())
+    print(f"frames/ 里没有哪一集用到的图: {total} 张" + (", 已挪到 frames/_unused/" if apply and total else " (加 --apply 才挪走)" if total else ""))
+    for part, names in found.items():
+        print(f"  {part}: {len(names)} 张")
+        if apply:
+            os.makedirs(common.path("frames", "_unused", part), exist_ok=True)
+            for name in names:
+                os.replace(common.frame_path(name), common.path("frames", "_unused", part, name))
+    for part, count in idle.items():
+        print(f"  {part}: 还没有哪一集的台词表用到这一话, {count} 张都没动")
+    return found
+
+
 CROP_TABLE = ("裁掉也无妨的图", "理由")       # 标准文档里的一张表: --cropped 列出来、看过了、就该裁的图, 记在那里往后不再列
 
 # --cropped 的三种说法
@@ -343,7 +382,8 @@ def main():
     p.add_argument("--where", metavar="集", help="这一集用到的每张图回原片哪里去截、凭的是哪一条规矩, 列出来, 如 --where 2")
     p.add_argument("--unshare", metavar="集", help="这一集里和前面的句子共用一张图、画面其实不一样的行, 如 --unshare 2")
     p.add_argument("--cropped", metavar="集", help="这一集里要裁掉字幕带的行, 裁了会少东西的, 列出来, 如 --cropped 2")
-    p.add_argument("--apply", action="store_true", help="配合 --unshare: 真的改表 (不加只列出来)")
+    p.add_argument("--orphans", nargs="*", metavar="话", help="frames/ 里哪一集都没用到的图; 后面跟话的名字只看那几话")
+    p.add_argument("--apply", action="store_true", help="配合 --unshare: 真的改表; 配合 --orphans: 真的挪走 (不加只列出来)")
     p.add_argument("--band-top", type=float, default=common.BAND_TOP, help="字幕带上沿; 比较画面时只看它以上的部分")
     p.add_argument("--block", type=float, default=LIMIT, help="差得最大的那一小块比这个少, 才当作同一画面")
     p.add_argument("--quality", type=int, default=80)
@@ -355,6 +395,8 @@ def main():
         where(common.ep_name(args.where))
     elif args.unshare:
         unshare(common.ep_name(args.unshare), args.band_top, args.block, args.quality, args.apply)
+    elif args.orphans is not None:
+        orphans([common.part_name(part) for part in args.orphans] or None, args.apply)
     elif args.cropped:
         exempt = [name for name, _ in check_script.load_tables(common.path(*check_script.STANDARD), (CROP_TABLE,))]
         cropped(common.ep_name(args.cropped), exempt)

@@ -11,7 +11,7 @@
 图上写不了中文, 所以用记号. 台词在图里的字幕带上, 是原片的字, 不是表里的"中文": 对字用 band_sheets.py.
 图是 frames/ 里现成的, 不回原片取 —— 它和原片对不对得上, 是 check_frames.py --check 的事.
 用处: 补完行看一遍顺序和画面对不对; 几句共用一张图的地方看得出来 (挨着的几格一模一样).
-拼图只是临时的, 不进版本控制, 看完可以删.
+拼图只是临时的, 不进版本控制, 看完可以删; 放了一个星期以上的, 下回出拼图时自动清掉 (common.sheet_path).
 """
 import argparse
 import os
@@ -79,13 +79,11 @@ def make(ep, wanted=None, hand=False):
     """拼图存进 raw/ocr/_sheets/, 返回存下的文件."""
     _, rows = common.read_table(common.script_path(ep))
     cells = [cell(row) for row in pick(rows, wanted, hand)]
-    outdir = common.path("raw", "ocr", "_sheets")
-    os.makedirs(outdir, exist_ok=True)
     files = []
     for k in range(0, len(cells), ACROSS * DOWN):
         page = cells[k:k + ACROSS * DOWN]
         page += [np.full_like(page[0], 255)] * (-len(page) % ACROSS)
-        file = os.path.join(outdir, f"{ep}_r{len(files) + 1:02d}.jpg")
+        file = common.sheet_path(f"{ep}_r{len(files) + 1:02d}.jpg")
         cv2.imwrite(file, np.vstack([np.hstack(page[j:j + ACROSS]) for j in range(0, len(page), ACROSS)]),
                     [cv2.IMWRITE_JPEG_QUALITY, 85])
         files.append(file)

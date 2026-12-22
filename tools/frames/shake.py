@@ -10,7 +10,7 @@
 
 给谁用: 动图 (docs/开发手册.md「画面里有一处一直在抖」) 要先知道哪几句在抖. 一句句对着原片看太慢, 这里先量一遍.
 只列不改: 抖不抖是量出来的, 要不要做成动图由作者定 (同一个画面, 有的句子要抖, 有的不要). 要的, 把那一行的"图片"改成
-打印出来的名字, 跑 grab_frames.py --fill.
+打印出来的名字, 跑 grab_frames.py --fill. 作者说了不要的, 在那一行的"备注"里记一句: 下回它仍会列出来, 备注跟在后面.
 
 怎么量 (数是 2026-12 在第四、五、七、十一集的 30 张动图和它们前后的句子上量的):
     取哪些帧    只取这一句自己的"起"到"止"之间的, 两头各再让开 EDGE 帧 (表里的起止是隔几帧采一次样记下的, 两头的一两帧
@@ -133,7 +133,8 @@ def main():
     print(f"{ep}: 已是动图的 {already} 行; 另有 {len(shaking)} 行在抖, {len(found) - len(shaking)} 行在动却不回原位")
     for row, kind, often, hard, advice in found:
         print(f'  第 {row["行"]} 行  {kind} (动了的帧 {often:.0%}, 每帧差 {hard:.0f})  {row["图片"]} -> {advice}')
-        print(f'      {row.get("中文") or "(" + (row.get("类型") or "") + ")"}')
+        print(f'      {row.get("中文") or "(" + (row.get("类型") or "") + ")"}'
+              + (f'    备注: {row["备注"]}' if (row.get("备注") or "").strip() else ""))
 
 
 if __name__ == "__main__":

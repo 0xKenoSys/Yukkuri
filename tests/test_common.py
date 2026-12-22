@@ -205,5 +205,27 @@ class Tables(helper.TempRepo):
         self.assertNotIn(b"\r", raw)
 
 
+class Sheets(helper.TempRepo):
+    """临时拼图存在哪, 旧的顺手清掉"""
+
+    def test_old_sheets_are_swept(self):
+        import time
+        old = self.put("raw/ocr/_sheets/ep01_s01.jpg", b"old")
+        fresh = self.put("raw/ocr/_sheets/ep02_s01.jpg", b"fresh")
+        kept = self.put("raw/ocr/_sheets/keep/ep01_s01.jpg", b"in a folder")
+        long_ago = time.time() - (common.SHEETS_KEEP + 1) * 86400
+        os.utime(old, (long_ago, long_ago))
+        os.utime(kept, (long_ago, long_ago))
+        file = common.sheet_path("gaps_ep03_p05.jpg")
+        self.assertEqual(file, os.path.join(self.root, "raw", "ocr", "_sheets", "gaps_ep03_p05.jpg"))
+        self.assertFalse(os.path.exists(old))                               # 放了一个星期以上的: 清掉
+        self.assertTrue(os.path.exists(fresh))                              # 新的留着
+        self.assertTrue(os.path.exists(kept))                               # 子文件夹里的不动
+
+    def test_makes_the_folder(self):
+        common.sheet_path("x.jpg")
+        self.assertTrue(os.path.isdir(os.path.join(self.root, "raw", "ocr", "_sheets")))
+
+
 if __name__ == "__main__":
     unittest.main()

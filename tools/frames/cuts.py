@@ -153,7 +153,7 @@ def main():
     fps = cap.get(cv2.CAP_PROP_FPS)
     if args.at:
         moments = [(round(common.parse_ts(t) * fps), common.fmt_ts(common.parse_ts(t))[3:]) for t in args.at]
-        file = common.path("raw", "ocr", "_sheets", moment_name(part, args.at, args.band))
+        file = common.sheet_path(moment_name(part, args.at, args.band))
         if not (band_sheet if args.band else sheet)(cap, moments, file):
             sys.exit("这几个时间点都读不到帧")
         print(f"拼图: {os.path.relpath(file, common.ROOT)}")
@@ -171,7 +171,7 @@ def main():
             print(f"  {at(first + a)} - {at(first + b)}  {what}一直在变, {b - a + 1} 帧")
     if args.sheet and found:
         name = f"cuts_{part}_{at(first)[:8].replace(':', '')}-{at(last)[:8].replace(':', '')}.jpg"
-        file = common.path("raw", "ocr", "_sheets", name)
+        file = common.sheet_path(name)
         after = sorted({first + b for _, b, _ in found})            # 每一处变完之后的那一帧, 按先后, 不重复
         if sheet(cap, [(first, at(first) + " start")] + [(n, at(n)) for n in after], file):
             print(f"拼图: {os.path.relpath(file, common.ROOT)}")

@@ -163,6 +163,43 @@ class Sources(helper.TempRepo):
 
 
 @unittest.skipIf(grab_frames is None, "没装 opencv-python")
+class Orphans(helper.TempRepo):
+    """--orphans: frames/ 里哪一集都没用到的图"""
+
+    def setUp(self):
+        super().setUp()
+        self.table("script/ep01.csv", SCRIPT + ["帧"], [
+            ["", "甲", "p01_0001.webp", "p01", "1", "00:00:10.000", "00:00:12.000", ""],
+            ["画面", "", "p01_0001a.webp", "p01", "", "00:00:13.000", "00:00:13.000", "3/200/200"],   # 连续帧: 三帧都算用到
+            ["", "乙", "p01_0002_loop.webp", "p01", "2", "00:00:14.000", "00:00:16.000", ""],
+        ])
+        for name in ("p01_0001.webp", "p01_0001a.webp", "p01_0001a_02.webp", "p01_0001a_03.webp", "p01_0002_loop.webp",
+                     "p01_0001b.webp", "p01_0002.webp",                    # 换帧留下的; 改成动图之前的那一张
+                     "p02_0001.webp"):                                      # 第 2 话: 还没有哪一集用到
+            self.put(f"frames/{name[:3]}/{name}", b"image")
+
+    def files(self, *parts):
+        return sorted(os.listdir(os.path.join(self.root, "frames", *parts)))
+
+    def test_lists_without_touching(self):
+        self.assertEqual(quiet(check_frames.orphans), {"p01": ["p01_0001b.webp", "p01_0002.webp"]})
+        self.assertEqual(len(self.files("p01")), 7)                         # 不加 apply: 一张都不动
+
+    def test_apply_moves_them_aside(self):
+        quiet(check_frames.orphans, None, True)
+        self.assertEqual(self.files("p01"), ["p01_0001.webp", "p01_0001a.webp", "p01_0001a_02.webp", "p01_0001a_03.webp",
+                                             "p01_0002_loop.webp"])
+        self.assertEqual(self.files("_unused", "p01"), ["p01_0001b.webp", "p01_0002.webp"])   # 挪开, 不删
+        self.assertEqual(self.files("p02"), ["p02_0001.webp"])              # 没有台词表在用的话整个不动
+        self.assertEqual(quiet(check_frames.orphans), {})                   # 挪开的不再算在 frames/<话>/ 里
+
+    def test_only_the_parts_asked_for(self):
+        self.table("script/ep02.csv", SCRIPT, [["", "丙", "p02_0005.webp", "p02", "5", "00:00:10.000", "00:00:12.000"]])
+        self.assertEqual(set(quiet(check_frames.orphans)), {"p01", "p02"})
+        self.assertEqual(set(quiet(check_frames.orphans, ["p02"])), {"p02"})
+
+
+@unittest.skipIf(grab_frames is None, "没装 opencv-python")
 class Cropped(helper.TempRepo):
     """--cropped: 要裁掉字幕带的行, 裁了会不会少东西. 图是现画的 (画法同 test_band.py), 照存图的压法存进 frames/"""
 

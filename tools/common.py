@@ -10,6 +10,7 @@
 import csv
 import os
 import re
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -28,6 +29,7 @@ RUN = re.compile(r"(\d+)/(\d+)/(\d+)")
 MAX_RUN = 99                                                     # 一段最多几帧 (帧的编号是两位数)
 ONE_OF_RUN = "连"                                                # "帧"一格的另一种写法: 手工一帧一行写的连续帧, 每一行填这个字
 STILL_KINDS = ("画面", "整帧")                                   # 只放图、不出字的两种"类型"
+SHEETS_KEEP = 7                                                  # 核对用的临时拼图留几天 (见 sheet_path)
 
 
 def path(*parts):
@@ -59,6 +61,22 @@ def ocr_path(part):
 
 def script_path(ep):
     return path("script", ep + ".csv")
+
+
+def sheet_path(name):
+    """核对用的临时拼图存在哪: raw/ocr/_sheets/<name>. 出拼图的几个脚本都从这里要路径.
+    顺手把那个文件夹里放了 SHEETS_KEEP 天以上的文件清掉: 拼图看完就没用了, 不清的话越积越多
+    (2026-12 清之前有 457 张、116 MB). 只清文件, 不动子文件夹; 清不掉的 (没有删除的权限) 跳过."""
+    folder = path("raw", "ocr", "_sheets")
+    os.makedirs(folder, exist_ok=True)
+    old = time.time() - SHEETS_KEEP * 86400
+    for entry in os.scandir(folder):
+        try:
+            if entry.is_file() and entry.stat().st_mtime < old:
+                os.remove(entry.path)
+        except OSError:
+            pass
+    return os.path.join(folder, name)
 
 
 def frame_name(part, number, suffix=""):

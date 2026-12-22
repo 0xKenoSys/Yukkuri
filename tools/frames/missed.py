@@ -154,7 +154,7 @@ def main():
             fps = cap.get(cv2.CAP_PROP_FPS)
             moments = [(round((start + end) / 2 * fps), f"#{n} L{line} {common.fmt_ts(start)[3:10]}")
                        for n, (line, where, start, end) in enumerate(found, 1) if where == part]
-            file = common.path("raw", "ocr", "_sheets", f"missed_{ep}_{part}.jpg")
+            file = common.sheet_path(f"missed_{ep}_{part}.jpg")
             if moments and cuts.band_sheet(cap, moments, file):
                 files.append(os.path.relpath(file, common.ROOT))
         print("拼图 (每条右上角: 编号 第几行后 时间): " + "、".join(files))
