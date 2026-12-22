@@ -1,9 +1,10 @@
-"""手工补行用的三个脚本 (tools/frames/ 下的 cuts.py、add_row.py、row_sheet.py): 测读表、起名、归并的部分, 不碰视频"""
+"""手工补行用的几个脚本 (tools/frames/ 下的 cuts.py、add_row.py、add_rows.py、row_sheet.py): 测读表、起名、归并的部分, 不碰视频"""
 import os
 import unittest
 
 import helper
 import add_row
+import add_rows
 import common
 
 try:
@@ -122,6 +123,74 @@ class AddRow(helper.TempRepo):
             with self.assertRaises(SystemExit):
                 self.add(after, start, end, **more)
         self.assertEqual(self.rows(), before)
+
+
+class AddRows(helper.TempRepo):
+    """照清单补好几行: 先后、行号、"续"的字、出了错表不变 (截图那一步不测)"""
+
+    def setUp(self):
+        super().setUp()
+        self.table("script/ep01.csv", COLS, [
+            ["1", "", "“甲”", "p01_0001.webp", "", "p01", "1", "00:00:10.000", "00:00:12.000", "白", "", ""],
+            ["1", "", "“乙”", "p01_0002.webp", "", "p01", "2", "00:00:12.000", "00:00:14.000", "白", "", ""],
+            ["1", "", "“丙”", "p01_0003.webp", "", "p01", "3", "00:00:20.000", "00:00:22.000", "白", "", ""],
+        ])
+
+    def items(self, *lines):
+        """(行后, 时刻, 起, 止, 类型, 中文[, 时长, 字色, 帧, 备注]) 一行行 -> 写成清单文件再读回来"""
+        file = self.table("list.csv", add_rows.COLUMNS, [list(l) + [""] * (len(add_rows.COLUMNS) - len(l)) for l in lines])
+        return add_rows.read_list(file)
+
+    def rows(self):
+        return common.read_table(common.script_path("ep01"))[1]
+
+    def test_rows_land_in_list_order(self):
+        items = self.items(("2", "00:00:11.0", "", "", "画面", ""),
+                           ("3", "", "00:00:14.5", "00:00:15.0", "", "“丁”"),
+                           ("3", "", "00:00:15.0", "00:00:16.0", "续", "“丁，戊”"),
+                           ("3", "00:00:17.0", "", "", "整帧", "", "800", "", "", "板子多出一行; 时长估"))
+        add_rows.add_all("ep01", items, grab=False)
+        rows = self.rows()
+        # "行后"都是动手之前的行号; 同一个"行后"的三行照清单里的先后排
+        self.assertEqual([(r["类型"], r["中文"]) for r in rows],
+                         [("", "“甲”"), ("画面", ""), ("", "“乙”"), ("", "“丁”"), ("续", "“丁，戊”"), ("整帧", ""), ("", "“丙”")])
+        self.assertEqual(add_rows.landing(items), [3, 5, 6, 7])
+        self.assertEqual(rows[5]["备注"], "板子多出一行; 时长估")
+        self.assertEqual((rows[1]["起"], rows[1]["止"]), ("00:00:11.000", "00:00:11.000"))
+        self.assertEqual(len({r["图片"] for r in rows}), len(rows))            # 名字不重
+
+    def test_cont_must_bring_its_own_text(self):
+        # 从下往上插, "续"上面那一行这时候还不是最后的样子: 不给字的不收, 整张清单都不补
+        before = self.rows()
+        items = self.items(("3", "", "00:00:14.5", "00:00:15.0", "", "“丁”"),
+                           ("3", "", "00:00:15.0", "00:00:16.0", "续", ""))
+        with self.assertRaises(SystemExit) as stop:
+            add_rows.add_all("ep01", items, grab=False)
+        self.assertIn("清单第 3 行", str(stop.exception))
+        self.assertEqual(self.rows(), before)
+
+    def test_what_the_list_itself_gets_wrong(self):
+        items = self.items(("9", "00:00:11.0", "", "", "画面", ""),                       # 表里没有这一行
+                           ("2", "00:00:11.0", "00:00:11.0", "00:00:12.0", "画面", ""),   # 时刻和起止都给了
+                           ("2", "", "00:00:11.0", "", "画面", ""),                       # 只给了起
+                           ("2", "00:00:11.0", "", "", "旁白", ""),                       # 不认识的类型
+                           ("2", "", "00:00:11.0", "00:00:12.0", "", ""),                 # 台词没给字
+                           ("2", "", "00:00:11.0", "00:00:12.0", "画面", "", "", "", "9/200/200"))   # 连续帧要给时刻
+        self.assertEqual(len(add_rows.problems(items, 4)), 6)
+        self.assertEqual(add_rows.problems(self.items(("4", "00:00:23.0", "", "", "画面", "")), 4), [])   # 插在最后一行后面
+
+    def test_error_half_way_restores_the_table(self):
+        # 清单自己看不出来、到 add_row.py 那里才查出来的错 (起晚于止): 已经插进去的也撤回
+        before = self.rows()
+        items = self.items(("2", "", "00:00:13.0", "00:00:12.5", "画面", ""),
+                           ("3", "00:00:15.0", "", "", "画面", ""))
+        with self.assertRaises(SystemExit):
+            add_rows.add_all("ep01", items, grab=False)
+        self.assertEqual(self.rows(), before)
+
+    def test_header(self):
+        with self.assertRaises(SystemExit):
+            add_rows.read_list(self.table("bad.csv", ["行后", "时间"], [["2", "00:00:11.0"]]))
 
 
 @unittest.skipIf(row_sheet is None, "没装 opencv-python")
