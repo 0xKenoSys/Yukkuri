@@ -4,7 +4,8 @@
 用法:
     python3 tools/check_script.py          查全部集
     python3 tools/check_script.py 2        只查第 2 集
-    python3 tools/check_script.py 2 --timing    另一种查法: 第 2 集里"时长"和原片差得多的句子 (见 timing)
+    python3 tools/check_script.py 2 --timing    另一种查法: 第 2 集里"时长"和原片差得多的句子 (见 timing),
+                                                 连同手填的"时长"各是照什么填的 (见 basis)
 
 查这几样 (字卡、整帧、"中文"留空的行不查):
     1. 台词里有空格
@@ -35,6 +36,7 @@ STANDARD = ("docs", "字幕校对标准.md")
 WORD_TABLES = (("原来", "改成"), ("缩写", "写成"))        # 词表: 认这两种表头
 EXEMPT_TABLE = ("豁免的写法", "理由")                       # 看过了、就该这样写的: 认这一种表头
 BLANK = "〓"    # 豁免的那一截, 查之前先换成它: 不是空格、引号、字母, 哪一项都不会报
+BY_SOURCE, BY_GUESS = "时长照原", "时长估"   # "备注"里认这两个词: 这一行的"时长"是照原片填的, 还是估的 (见 basis)
 OFF = 0.3       # --timing: "时长"和原片差出这么多 (三成) 才列
 OFF_MS = 300    #           而且至少差这么多毫秒
 PAIRS = ("“”", "‘’", "（）", "『』", "「」")
@@ -161,6 +163,19 @@ def timing(ep):
     return listed, blind
 
 
+def basis(ep):
+    """这一集手填的"时长"各是照什么填的 -> {"照原": [...], "估": [...], "没记": [...]}, 每一项是 (行号, 时长, 备注).
+    看的是"备注"里写没写那两个词 (BY_SOURCE、BY_GUESS; 两个都写了的算估). 给谁用: 日后要统一调节奏,
+    照原片填的不用动, 估的才是要重看的; 估的那些, 备注里通常还记着原片是多久. 没填"时长"的行不在里面."""
+    _, rows = common.read_table(common.script_path(ep))
+    found = {"照原": [], "估": [], "没记": []}
+    for row in common.number_lines(rows):
+        ms, note = (row.get("时长") or "").strip(), (row.get("备注") or "").strip()
+        if ms:
+            found["估" if BY_GUESS in note else "照原" if BY_SOURCE in note else "没记"].append((row["行"], ms, note))
+    return found
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "--timing"]
     if args:
@@ -171,9 +186,16 @@ def main():
         for ep in eps:
             listed, blind = timing(ep)
             print(f'{ep}: {len(listed)} 句的"时长"和原片差得多; 另有 {blind} 句"起""止"一样, 核对不了')
+            by = basis(ep)
+            sourced = {number for number, _, _ in by["照原"]}
             for number, count, here, there in listed:
                 print(f"  第 {number} 行" + (f" (连同后面的续行共 {count} 行)" if count > 1 else "")
-                      + f": 时长 {here} 毫秒, 原片里 {there} 毫秒")
+                      + f": 时长 {here} 毫秒, 原片里 {there} 毫秒"
+                      + (f' —— 备注里写的却是"{BY_SOURCE}"' if number in sourced else ""))
+            print(f'  手填"时长"的 {sum(len(v) for v in by.values())} 行: 备注里记着照原片的 {len(by["照原"])} 行, '
+                  f'估的 {len(by["估"])} 行, 没记的 {len(by["没记"])} 行')
+            for number, ms, note in by["估"]:
+                print(f"    估  第 {number} 行: {ms}  {note}")
         return
     words = load_words(common.path(*STANDARD))
     exempt = load_exempt(common.path(*STANDARD))

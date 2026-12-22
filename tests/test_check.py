@@ -106,6 +106,21 @@ class Timing(helper.TempRepo):
         self.assertEqual(blind, 2)
 
 
+class Basis(helper.TempRepo):
+    def test_what_each_duration_went_by(self):
+        self.table("script/ep01.csv", ["类型", "中文", "时长", "备注"], [
+            ["画面", "", "1750", "空当里稳住的一段；时长照原"],
+            ["整帧", "", "800", "时长估（原片里这个画面停了 1150）"],
+            ["画面", "", "2000", ""],                                        # 填了时长, 没记是照什么填的
+            ["", "没填时长的不在里面", "", "OCR 漏的台词"],
+            ["画面", "", "400", "连续帧的节拍照原片；时长照原, 末一帧时长估"],   # 两个词都有: 算估
+        ])
+        found = check_script.basis("ep01")
+        self.assertEqual([number for number, _, _ in found["照原"]], ["2"])
+        self.assertEqual([(number, ms) for number, ms, _ in found["估"]], [("3", "800"), ("6", "400")])
+        self.assertEqual([number for number, _, _ in found["没记"]], ["4"])
+
+
 class CheckTable(helper.TempRepo):
     def test_cards_and_empty_rows_are_skipped(self):
         self.table("script/ep01.csv", ["类型", "中文", "图片"], [
